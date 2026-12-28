@@ -1,5 +1,4 @@
-import type { Goal, Profile, RoomEvent, RoomPlayer, RoomSettings, RoomView, Verdict } from '../shared/types.ts';
-import { MARKED, REBOUND } from '../shared/scoring.ts';
+import type { Profile, RoomEvent, RoomPlayer, RoomSettings, RoomView, Verdict } from '../shared/types.ts';
 import { match, prompts, rate, reveal, type GamePrompt } from './catalog.ts';
 import { deal } from './select.ts';
 import type { Store } from './store.ts';
@@ -10,7 +9,7 @@ export const RETURN_MS = 8_000;
 /** A player whose client has gone quiet for this long has dropped, even if no server saw it happen. */
 const SILENT_MS = 45_000;
 type Who = Pick<Profile, 'id' | 'nick' | 'kit'>;
-interface Seat extends RoomPlayer { picked?: number; conn: string; seenAt: number; leftAt: number; gone: boolean }
+interface Seat extends RoomPlayer { conn: string; seenAt: number; leftAt: number; gone: boolean }
 /** An event for the whole room, or for one player when `to` is set. */
 export interface Note { to?: string; e: RoomEvent }
 type Step = 'end' | 'next' | 'blast' | 'relight';
@@ -52,9 +51,9 @@ export class Room {
     return {
       code: this.code, host: s.host, phase: s.phase, settings: s.settings, round: s.round,
       // While others are still thinking, only say that someone has locked in, never what they said.
-      players: s.seats.map(({ picked, conn, seenAt, leftAt, gone, result, ...x }) => ({ ...x, result: showResults ? result : undefined })),
+      players: s.seats.map(({ conn, seenAt, leftAt, gone, result, ...x }) => ({ ...x, result: showResults ? result : undefined })),
       prompt: pr && { id: pr.id, q: pr.q }, msLeft: s.phase === 'passing' ? 0 : Math.max(0, s.endsAt - Date.now()),
-      reveal: s.phase === 'reveal' && pr ? reveal(pr, this.store.picksFor(pr.id)) : undefined,
+      reveal: s.phase === 'reveal' && pr ? reveal(pr) : undefined,
       holder: s.holder || undefined, heat: s.heat, used: s.used.map(([, n]) => n).slice(-12), blasted: s.blasted || undefined, winner: s.winner || undefined,
     };
   }
@@ -98,7 +97,7 @@ export class Room {
     else {
       if (this.seats.length >= MAX_PLAYERS) return 'That room is full';
       const late = this.phase !== 'lobby' && this.phase !== 'over' && this.s.settings.mode === 'hotball';
-      this.seats.push({ id: p.id, ...here, leftAt: 0, score: 0, lives: late ? 0 : this.s.settings.lives, locked: false, tries: 0, tiers: [] });
+      this.seats.push({ id: p.id, ...here, leftAt: 0, score: 0, lives: late ? 0 : this.s.settings.lives, locked: false, tiers: [] });
     }
     if (!this.s.host || !this.seat(this.s.host)) this.s.host = p.id;
     this.push();
@@ -147,7 +146,7 @@ export class Room {
     if (id !== s.host || (s.phase !== 'lobby' && s.phase !== 'over')) return null;
     if (s.settings.mode === 'hotball' && this.online < 2) return 'Hot Ball needs at least 2 players';
     s.seats = s.seats.filter((x) => !x.gone);
-    for (const x of s.seats) Object.assign(x, { score: 0, lives: s.settings.lives, tiers: [], result: undefined, locked: false, tries: 0 });
+    for (const x of s.seats) Object.assign(x, { score: 0, lives: s.settings.lives, tiers: [], result: undefined, locked: false });
     s.round = 0; s.winner = ''; s.blasted = ''; s.holder = '';
     if (s.settings.mode === 'shootout') {
       s.queue = this.deal(s.settings.rounds);
@@ -160,12 +159,13 @@ export class Room {
   }
   toLobby(id: string) { if (id === this.s.host && this.phase === 'over') { this.s.phase = 'lobby'; this.s.prompt = null; this.push(); } }
 
-  answer(id: string, text: string) {
+  /** Wrong answers cost nothing but time. `null` gives up on the prompt. */
+  answer(id: string, text: string | null) {
     const s = this.seat(id);
-    if (!s || !this.prompt || !text.trim()) return;
+    if (!s || !this.prompt || (text !== null && !text.trim())) return;
     s.seenAt = Date.now();
     if (this.phase === 'answer') this.shoot(s, text);
-    else if (this.phase === 'passing') this.pass(s, text);
+    else if (this.phase === 'passing' && text) this.pass(s, text);
   }
   private deal(n: number, filter?: (p: GamePrompt) => boolean) { return deal(this.s.settings.deck, n, { seen: new Set(this.s.seen), filter }).map((p) => p.id); }
   private show(id: string) { this.s.prompt = id; this.s.seen = [...this.s.seen.filter((x) => x !== id), id].slice(-300); this.s.round++; }
@@ -174,25 +174,21 @@ export class Room {
   private ask() {
     this.show(this.s.queue.shift()!);
     this.s.phase = 'answer';
-    for (const s of this.seats) Object.assign(s, { result: undefined, picked: undefined, locked: false, tries: 0 });
+    for (const s of this.seats) Object.assign(s, { result: undefined, locked: false });
     this.s.endsAt = Date.now() + this.s.settings.seconds * 1000;
     this.in(this.s.settings.seconds * 1000 + 800, 'end');
     this.push();
   }
-  private shoot(s: Seat, text: string) {
+  private shoot(s: Seat, text: string | null) {
     if (s.locked) return;
-    const m = match(this.prompt!, text);
     let v: Verdict;
-    if (m.kind === 'hit') {
-      const r = rate(this.prompt!, m.id, this.store.picksFor(this.prompt!.id));
-      v = { ok: true, answer: m.name, tier: r.tier, pct: r.pct, points: s.tries ? Math.round(r.points * REBOUND) : r.points, rebound: s.tries > 0 };
-      s.picked = m.id; s.locked = true;
-    } else {
-      s.tries++;
-      v = { ok: false, reason: m.kind, heard: m.kind === 'wrong' ? m.name : undefined, final: s.tries >= 2 };
-      s.locked = s.tries >= 2;
+    if (text === null) v = { ok: false, reason: 'skip', final: true };
+    else {
+      const m = match(this.prompt!, text);
+      if (m.kind === 'hit') v = { ok: true, answer: m.name, ...rate(this.prompt!, m.id) };
+      else v = { ok: false, reason: m.kind, heard: m.kind === 'unknown' ? undefined : m.name, final: false };
     }
-    s.result = v;
+    if (v.ok || v.final) { s.locked = true; s.result = v; }
     // Shootout answers are secret until the reveal, so the verdict goes to one player only.
     this.note({ type: 'verdict', id: s.id, verdict: v }, s.id);
     this.maybeEnd();
@@ -202,15 +198,12 @@ export class Room {
   }
   private endRound() {
     if (this.phase !== 'answer') return;
-    const pr = this.prompt!, count = new Map<number, number>();
-    for (const s of this.seats) if (s.picked !== undefined) count.set(s.picked, (count.get(s.picked) ?? 0) + 1);
     for (const s of this.seats) {
       if (!s.result || !s.locked) s.result = { ok: false, reason: 'timeout', final: true };
       if (s.result.ok) {
-        if (count.get(s.picked!)! > 1) s.result = { ...s.result, marked: true, points: Math.round(s.result.points * MARKED) } satisfies Goal;
         s.score += s.result.points;
-        const { id, picked, result } = s as Seat & { result: Goal };
-        this.effects.push(() => { void this.store.pick(id, pr.id, picked!); this.store.add(id, { goals: 1, worldies: result.tier === 5 ? 1 : 0 }); });
+        const { id } = s, worldies = s.result.tier === 5 ? 1 : 0;
+        this.effects.push(() => this.store.add(id, { goals: 1, worldies }));
       }
       s.tiers.push(s.result.ok ? s.result.tier : 0);
     }
@@ -240,13 +233,13 @@ export class Room {
   private pass(s: Seat, text: string) {
     if (s.id !== this.s.holder) return;
     const m = match(this.prompt!, text), pr = this.prompt!;
-    if (m.kind !== 'hit') return this.note({ type: 'verdict', id: s.id, verdict: { ok: false, reason: m.kind, heard: m.kind === 'wrong' ? m.name : undefined, final: false } });
+    if (m.kind === 'wrong' || m.kind === 'unknown') return this.note({ type: 'verdict', id: s.id, verdict: { ok: false, reason: m.kind, heard: m.kind === 'wrong' ? m.name : undefined, final: false } });
     if (this.s.used.some(([id]) => id === m.id)) return this.note({ type: 'verdict', id: s.id, verdict: { ok: false, reason: 'used', heard: m.name, final: false } });
-    const r = rate(pr, m.id, this.store.picksFor(pr.id));
+    if (m.kind === 'spelling') return this.note({ type: 'verdict', id: s.id, verdict: { ok: false, reason: 'spelling', heard: m.name, final: false } }, s.id);
+    const r = rate(pr, m.id);
     this.s.used.push([m.id, m.name]);
     s.score += r.points; s.tiers.push(r.tier);
-    this.effects.push(() => void this.store.pick(s.id, pr.id, m.id));
-    this.note({ type: 'verdict', id: s.id, verdict: { ok: true, answer: m.name, tier: r.tier, points: r.points, pct: r.pct, rebound: false } });
+    this.note({ type: 'verdict', id: s.id, verdict: { ok: true, answer: m.name, tier: r.tier, points: r.points, pct: r.pct } });
     this.s.holder = this.after(s.id);
   }
   private blast() {

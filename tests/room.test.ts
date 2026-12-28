@@ -28,7 +28,7 @@ function setup(t: TestContext) {
   };
 }
 
-test('answers stay secret until the reveal, and matching answers are marked', (t) => {
+test('answers stay secret until the reveal, and matching answers score in full', (t) => {
   const g = setup(t);
   g.r.start('a');
   const id = g.r.view().prompt!.id;
@@ -40,7 +40,7 @@ test('answers stay secret until the reveal, and matching answers are marked', (t
   g.wait(701);
   const v = g.r.view();
   assert.equal(v.phase, 'reveal');
-  assert.ok(v.players.every((p) => p.result?.ok && p.result.marked && p.result.points === 5));
+  assert.ok(v.players.every((p) => p.result?.ok && p.result.points === 10));
 });
 test('a dropped player keeps their seat, captaincy and clock if they come back', (t) => {
   const g = setup(t);
@@ -102,17 +102,24 @@ test('a solo run survives moving to another server', () => {
   s.answer('qqqqzzz');
   const moved = Solo.load(JSON.parse(JSON.stringify(s.dump())), who('y'), store);
   assert.equal(moved.view().prompt!.id, q);
-  assert.ok((moved.answer(answer(q, 0)) as any).verdict.rebound);
+  assert.equal((moved.answer(answer(q, 0)) as any).verdict.points, 10);
 });
-test('solo: a rebound is worth 60%, and two misses end the prompt', () => {
-  const s = new Solo('endless', 'classic', who('z'), new Store(), new Set());
+test('wrong answers cost only time', (t) => {
+  const s = new Solo('endless', 'classic', who('z'), store, new Set());
   const id = s.next().prompt!.id;
-  assert.equal((s.answer('qqqqzzz') as any).verdict.final, false);
-  const g = (s.answer(answer(id, 0)) as any).verdict;
-  assert.ok(g.ok && g.rebound && g.points === 6, JSON.stringify(g));
-  s.next();
-  s.answer('qqqqzzz');
-  assert.equal((s.answer('qqqqzzz') as any).view.lives, 2);
+  for (let i = 0; i < 9; i++) assert.equal((s.answer('qqqqzzz') as any).verdict.final, false);
+  const g = s.answer(answer(id, 0)) as any;
+  assert.ok(g.verdict.points === 10 && g.view.lives === 3);
+  assert.deepEqual(s.answer(null, 0), g, 'a reply lost on the way is given again, not lost');
+  assert.equal(s.next().index, 1);
+  assert.equal((s.answer(null, 0) as any).verdict, undefined, 'a late message about an old prompt does nothing');
+  assert.equal((s.answer(null, 1) as any).view.lives, 2);
+  const r = setup(t).r;
+  r.start('a');
+  for (let i = 0; i < 5; i++) r.answer('a', 'qqqqzzz');
+  assert.equal(r.view().players[0].locked, false);
+  r.answer('a', null);
+  assert.equal(r.view().players[0].locked, true);
 });
 // Namesakes may resolve to the likelier one, but it must always score.
 test('every answer scores when typed exactly as shown', () => {

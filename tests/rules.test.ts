@@ -1,16 +1,19 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { match, noPicks, prompts, rate, reveal } from '../server/catalog.ts';
+import { match, prompts, rate, reveal } from '../server/catalog.ts';
 import { dailyPrompts, deal } from '../server/select.ts';
 
+const game = JSON.parse(readFileSync('data/game.json', 'utf8'));
+const nameOf = (p: any, id: number): string => game.pools[p.pool][id][0];
 const P = (id: string) => prompts.get(id)!;
-const hit = (id: string, text: string) => { const m = match(P(id), text); return m.kind === 'hit' ? m.name : `${m.kind}:${(m as any).name ?? ''}`; };
-const score = (id: string, text: string) => { const m = match(P(id), text); assert.equal(m.kind, 'hit', `${text} for ${id}`); return rate(P(id), (m as any).id, noPicks()); };
+const hit = (id: string, text: string) => { const m = match(P(id), text); return m.kind === 'hit' ? m.name : m.kind === 'spelling' ? `?${m.name}` : `${m.kind}:${(m as any).name ?? ''}`; };
+const score = (id: string, text: string) => { const m = match(P(id), text); assert.equal(m.kind, 'hit', `${text} for ${id}`); return rate(P(id), (m as any).id); };
 
 test('people type names in many ways', () => {
   assert.equal(hit('club:ars', 'henry'), 'Thierry Henry');
-  assert.equal(hit('club:ars', 'Ozil'), 'Mesut Özil');
-  assert.equal(hit('club:ars', 'aubamayang'), 'Pierre-Emerick Aubameyang');
+  assert.equal(hit('club:ars', 'Ozil'), '?Mesut Özil');
+  assert.equal(hit('club:ars', 'aubamayang'), '?Pierre-Emerick Aubameyang');
   assert.equal(hit('club:liv', 'van dijk'), 'Virgil van Dijk');
   assert.equal(hit('club:mci', 'KDB'), 'Kevin De Bruyne');
   assert.equal(hit('club:rma', 'vini jr'), 'Vinícius Júnior');
@@ -34,19 +37,29 @@ test('rarity belongs to the prompt, not the player', () => {
   assert.ok(score('set:capo', 'cristiano ronaldo').tier >= 3, 'Ronaldo is a surprising Serie A top scorer');
   assert.ok(score('set:capo', 'cristiano ronaldo').points > score('set:capo', 'immobile').points);
 });
-test('real picks make an answer less rare over time', () => {
-  const p = P('set:capo'), m = match(p, 'hubner') as any;
-  const before = rate(p, m.id, noPicks());
-  const after = rate(p, m.id, { plays: 40, by: new Map([[m.id, 40]]) });
-  assert.ok(after.points < before.points && after.tier < before.tier);
+test('sloppy spelling gets a "did you mean"', () => {
+  for (const s of ['cech', 'chech', 'check', 'peter cech', 'pete chech', 'P Cech', 'petr czech']) assert.equal(hit('club:che', s), '?Petr Čech', s);
+  for (const s of ['Čech', 'petr čech', 'PETR ČECH']) assert.equal(hit('club:che', s), 'Petr Čech', s);
+  for (const s of ['shaban', 'rami shaban', 'ramy shaaban', 'Rami Shabaan']) assert.equal(hit('gk:ars', s), '?Rami Shaaban', s);
+  for (const s of ['malmo', 'Malmo FF', 'malmoe', 'mallmo']) assert.equal(hit('career:Q46896', s), '?Malmö FF', s);
+  assert.equal(hit('career:Q46896', 'malmö'), 'Malmö FF');
+  for (const [s, n] of [['cesc fabregas', 'Cesc Fàbregas'], ['fabrigas', 'Cesc Fàbregas'], ['alex sanchez', 'Alexis Sánchez'], ['sanches', 'Alexis Sánchez'], ['bergkampf', 'Dennis Bergkamp'], ['oezil', 'Mesut Özil'], ['pier emerick aubameyang', 'Pierre-Emerick Aubameyang'], ['lungberg', 'Freddie Ljungberg'], ['t henry', 'Thierry Henry'], ['viera', 'Patrick Vieira'], ['szczesny', 'Wojciech Szczęsny']]) assert.equal(hit('club:ars', s), `?${n}`, s);
+  // What we suggest has to count once they say yes.
+  for (const p of prompts.values()) for (const [id] of p.answers) { const m = match(p, nameOf(p, id)); assert.equal(m.kind, 'hit', `${p.id} ${nameOf(p, id)}`); }
+});
+test('being lenient never turns a famous name into somebody else', () => {
+  const stars = game.pools.p.filter((e: any) => e[2] >= 70 && e[0].includes(' '));
+  const bad: string[] = [];
+  for (const p of [...prompts.values()].filter((x) => x.pool === 'p').filter((_, i) => i % 23 === 0)) for (const e of stars) { const m = match(p, e[0]); if ((m.kind === 'hit' || m.kind === 'spelling') && m.name !== e[0]) bad.push(`${p.id}: ${e[0]} -> ${m.name}`); }
+  assert.deepEqual(bad.slice(0, 8), []);
 });
 test('every prompt is playable', () => {
   for (const p of prompts.values()) {
     assert.ok(p.answers.size >= 5, p.id);
-    const tiers = [...p.answers.keys()].map((i) => rate(p, i, noPicks()));
+    const tiers = [...p.answers.keys()].map((i) => rate(p, i));
     assert.ok(tiers.some((t) => t.tier === 1), `${p.id} has no tap-in`);
     assert.ok(tiers.every((t) => t.points >= 10 && t.points <= 100), p.id);
-    assert.ok(reveal(p, noPicks()).common.length === 3, p.id);
+    assert.ok(reveal(p).common.length === 3, p.id);
   }
 });
 test('the daily is the same for everyone and changes each day', () => {

@@ -4,6 +4,13 @@ export const norm = (s: string) =>
   s.toLowerCase().replace(/[øßłđðþæœıə]/g, (c) => SPECIAL[c]).normalize('NFD').replace(/\p{M}/gu, '')
     .replace(/['’`´ʻ.]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
+/** Like `norm`, but accents stay, to tell "Čech" from "cech". */
+const accented = (s: string) => s.toLowerCase().normalize('NFC').replace(/['’`´ʻ.]/g, '').replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ').trim().split(' ');
+export const missesAccent = (typed: string, name: string) => {
+  const real = accented(name);
+  return accented(typed).some((w) => { const same = real.filter((r) => norm(r) === norm(w)); return same.length > 0 && !same.includes(w); });
+};
+
 const PARTICLES = new Set(['van', 'von', 'de', 'di', 'da', 'dos', 'del', 'der', 'den', 'el', 'al', 'la', 'le', 'ter', 'ten', 'mc', 'st', 'ben', 'bin', 'do', 'du', 'san']);
 const SUFFIX = new Set(['jr', 'junior', 'sr', 'filho', 'neto', 'ii', 'iii']);
 
@@ -42,4 +49,17 @@ export function distance(a: string, b: string, max: number): number {
   }
   return p1[b.length];
 }
-export const tolerance = (len: number) => (len < 5 ? 0 : len < 9 ? 1 : len < 14 ? 2 : 3);
+export const tolerance = (len: number) => (len < 4 ? 0 : len < 7 ? 1 : len < 11 ? 2 : 3);
+
+/** Roughly how a normalised name sounds, so "chech", "check" and "cech" are the same, as are "mueller" and "muller". */
+export const sound = (s: string) =>
+  s.replace(/ /g, '').replace(/tsch|tch|sch|sh/g, 's').replace(/ph/g, 'f').replace(/ch|ck|kh|qu|q|c/g, 'k').replace(/gh/g, 'g').replace(/dj/g, 'j').replace(/x/g, 'ks').replace(/z/g, 's')
+    .replace(/[yj]/g, 'i').replace(/w/g, 'v').replace(/ou|oo/g, 'u').replace(/ee|ie/g, 'i').replace(/ae/g, 'a').replace(/oe/g, 'o').replace(/ue/g, 'u').replace(/(?!^)h/g, '').replace(/(.)\1+/g, '$1');
+
+/** Words that say little about which club is meant. */
+const FILLER = new Set('fc cf ff sc ac as afc ssc bk if ifk sk fk cp cd ud sd rc ca cr sv ssv tsv vfl vfb club de la the of and calcio football futebol futbol clube team'.split(' '));
+const VAGUE = new Set('united city real sporting athletic atletico athletico al old rovers town new north south west east san santa red star boys park inter county wanderers albion dynamo sparta olympic racing first'.split(' '));
+
+/** Words shared by a club name and what was typed, as long as at least one of them pins it down: "malmo" for "Malmö FF". */
+export const clubWords = (s: string) => s.split(' ').filter((w) => !FILLER.has(w));
+export const pinsDown = (words: string[]) => words.some((w) => w.length > 2 && !VAGUE.has(w));

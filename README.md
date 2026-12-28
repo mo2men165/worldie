@@ -21,7 +21,9 @@ Open http://localhost:5173. Without `MONGODB_URI` everything is kept in memory a
 
 ## How rarity works
 
-Every answer has an estimated pick rate per prompt, from hand rankings for the big prompts and career data (appearances, era, fame) for the rest. Real first answers from your group are mixed in, and count for more than the estimate after 150 plays of a prompt. See `shared/scoring.ts` and `server/catalog.ts`.
+Every answer has a fixed value per prompt, set by how likely fans are to say it: hand rankings for the big prompts, career data (appearances, era, fame) for the rest. Nothing players do changes it. See `shared/scoring.ts`.
+
+Wrong answers cost only time, and a misspelt right answer gets a "Did you mean…?": see `match` in `server/catalog.ts`.
 
 ## Layout
 

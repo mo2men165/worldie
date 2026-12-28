@@ -2,29 +2,23 @@ import { MongoClient, type Collection, type Db } from 'mongodb';
 import type { Deck, Kit, LeaderRow, Profile, Stats, Tier } from '../shared/types.ts';
 import { DEFAULT_KIT, EMPTY_STATS } from '../shared/types.ts';
 import type { SoloState } from './solo.ts';
-import { answerKey, answersByKey, noPicks, prompts, type Picks } from './catalog.ts';
 
 export interface DailyRow extends LeaderRow { day: number; deck: Deck }
-interface PickDoc { _id: string; plays: number; by: Record<string, number> }
 interface ProfileDoc extends Omit<Profile, 'id'> { _id: string }
 interface RunDoc { _id: string; state: SoloState; expires: Date }
 interface ReportDoc { prompt: string; q: string; text: string; by: string; at: Date }
 
 /**
- * MongoDB is the source of truth, because several servers may be running at once. Pick rates are
- * the exception: they are read from memory and refreshed now and then.
+ * MongoDB is the source of truth, because several servers may be running at once.
  * Without MONGODB_URI the game still runs, it just forgets on restart.
  */
 export class Store {
   private client?: MongoClient;
   db?: Db;
-  private c?: { profiles: Collection<ProfileDoc>; picks: Collection<PickDoc>; firsts: Collection<{ _id: string }>; dailies: Collection<DailyRow & { _id: string }>; reports: Collection<ReportDoc>; runs: Collection<RunDoc> };
+  private c?: { profiles: Collection<ProfileDoc>; dailies: Collection<DailyRow & { _id: string }>; reports: Collection<ReportDoc>; runs: Collection<RunDoc> };
   private profiles = new Map<string, Profile>();
-  private picks = new Map<string, Picks>();
-  private firsts = new Set<string>();
   private dailies = new Map<string, DailyRow>();
   private runs = new Map<string, SoloState>();
-  private readAt = 0;
   private memoryReports: ReportDoc[] = [];
   get persistent() { return !!this.c; }
 
@@ -33,22 +27,10 @@ export class Store {
     this.client = new MongoClient(uri, { serverSelectionTimeoutMS: 10_000, maxPoolSize: 8 });
     await this.client.connect();
     const db = (this.db = this.client.db(process.env.MONGODB_DB ?? 'worldie'));
-    this.c = { profiles: db.collection('profiles'), picks: db.collection('picks'), firsts: db.collection('firsts'), dailies: db.collection('dailies'), reports: db.collection('reports'), runs: db.collection('runs') };
+    this.c = { profiles: db.collection('profiles'), dailies: db.collection('dailies'), reports: db.collection('reports'), runs: db.collection('runs') };
     await this.c.dailies.createIndex({ day: 1, deck: 1, score: -1 });
     await this.c.runs.createIndex({ expires: 1 }, { expireAfterSeconds: 0 });
-    await this.refresh();
-    console.log(`MongoDB connected, ${this.picks.size} prompts have picks`);
-  }
-  /** Picks up what players on other servers have been answering. */
-  async refresh() {
-    if (!this.c || Date.now() - this.readAt < 60_000) return;
-    this.readAt = Date.now();
-    for await (const d of this.c.picks.find()) {
-      const prompt = prompts.get(d._id);
-      if (!prompt) continue;
-      const ids = answersByKey(prompt);
-      this.picks.set(d._id, { plays: d.plays, by: new Map(Object.entries(d.by ?? {}).filter(([k]) => ids.has(k)).map(([k, v]) => [ids.get(k)!, v])) });
-    }
+    console.log('MongoDB connected');
   }
   async close() { await this.client?.close(); }
 
@@ -88,21 +70,6 @@ export class Store {
   async saveRun(id: string, state: SoloState) {
     if (this.c) await this.c.runs.replaceOne({ _id: id }, { state, expires: new Date(Date.now() + 2 * 86_400_000) }, { upsert: true });
     else this.runs.set(id, structuredClone(state));
-  }
-
-  picksFor(prompt: string): Picks { return this.picks.get(prompt) ?? noPicks(); }
-  /** Only a player's first answer to a prompt counts, so replays can't skew the numbers. */
-  async pick(player: string, prompt: string, answer: number) {
-    const key = `${player}:${prompt}`;
-    if (this.firsts.has(key)) return;
-    this.firsts.add(key);
-    if (this.c) {
-      try { await this.c.firsts.insertOne({ _id: key }); } catch (e: any) { if (e.code !== 11000) console.error('save first failed:', e.message); return; }
-    }
-    const p = this.picks.get(prompt) ?? noPicks();
-    p.plays++; p.by.set(answer, (p.by.get(answer) ?? 0) + 1);
-    this.picks.set(prompt, p);
-    this.save('pick', this.c?.picks.updateOne({ _id: prompt }, { $inc: { plays: 1, [`by.${answerKey(prompts.get(prompt)!, answer)}`]: 1 } }, { upsert: true }));
   }
 
   async daily(day: number, deck: Deck, id: string): Promise<DailyRow | undefined> {

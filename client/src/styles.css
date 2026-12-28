@@ -59,6 +59,8 @@ main.at-home ~ .mute, main.at-kit ~ .mute, main.at-board ~ .mute, main.at-help ~
 
 .answer { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; } .answer h2 { text-wrap: balance; } .answer .row input { flex: 1; }
 .under { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; min-height: 34px; color: var(--muted); font-size: 16px; }
+.fix { font-weight: 700; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; padding: 6px 0; }
+.under .no { color: #b3261e; font-weight: 700; }
 .tag { justify-self: start; background: var(--ink); color: var(--gold); font: 700 15px/1 var(--pixel); padding: 7px 11px 8px; border-radius: 4px; }
 .wait { color: var(--muted); } .quiet { color: var(--muted); font-size: 16px; } .hint { color: var(--muted); font-size: 16px; margin-top: -8px; }
 
@@ -102,7 +104,7 @@ main.at-home ~ .mute, main.at-kit ~ .mute, main.at-board ~ .mute, main.at-help ~
 .floating { position: absolute; z-index: 5; inset: auto 0 38%; pointer-events: none; } .floating span { position: absolute; font-size: 46px; display: grid; justify-items: center; } .floating small { font-size: 14px; color: var(--paper); background: var(--ink); padding: 0 7px; border-radius: 3px; }
 
 /* Hot Ball */
-.hot { position: absolute; inset: 0; background: rgba(35, 25, 66, 0.74); } .ring { position: absolute; inset: 76px 0 0; height: calc(100% - 340px); min-height: 200px; max-width: 860px; margin: 0 auto; }
+.hotball { position: absolute; inset: 0; background: rgba(35, 25, 66, 0.74); } .ring { position: absolute; inset: 76px 0 0; height: calc(100% - 340px); min-height: 200px; max-width: 860px; margin: 0 auto; }
 .seat { position: absolute; transform: translate(-50%, -50%); display: grid; justify-items: center; width: 108px; color: var(--paper); text-align: center; line-height: 1.1; } .seat b { font-size: 16px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--ink); padding: 1px 8px 2px; border-radius: 3px; } .seat.hold b { background: var(--red); } .seat.out { opacity: 0.4; filter: grayscale(1); } .hearts { color: #ff7a7a; font-size: 17px; }
 .speech { position: absolute; z-index: 5; bottom: calc(100% - 6px); background: #fff; color: var(--ink); border: 2px solid var(--ink); border-radius: 5px; padding: 2px 9px 3px; font-weight: 700; white-space: nowrap; max-width: 210px; overflow: hidden; text-overflow: ellipsis; } .speech.good { background: #5ee6a8; } .speech.bad { background: #ffb4a3; }
 .bomb { position: absolute; z-index: 3; left: 20px; top: -62px; } .bomb svg { display: block; animation: throb 0.9s ease-in-out infinite; } .bomb.h1 svg { animation-duration: 0.45s; } .bomb.h2 svg { animation-duration: 0.17s; filter: drop-shadow(0 0 9px #ff3b1f) saturate(1.6); } .spark { animation: spark 0.24s steps(2) infinite; }

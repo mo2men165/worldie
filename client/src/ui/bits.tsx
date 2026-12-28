@@ -74,13 +74,14 @@ export function Clock({ ms, total, id, onZero }: { ms: number; total: number; id
   const zero = useRef(onZero); zero.current = onZero;
   useEffect(() => {
     const end = performance.now() + ms;
-    let lastSecond = 99, fired = false;
+    let lastSecond = 99, told = -Infinity;
     const run = () => {
       const l = Math.max(0, end - performance.now());
       set(l);
       const s = Math.ceil(l / 1000);
       if (s !== lastSecond) { if (s <= 5 && s > 0 && ms > 0) sfx.tick(s <= 3); lastSecond = s; }
-      if (!l && !fired && ms > 0) { fired = true; zero.current?.(); }
+      // Zero from the start happens too: back online after time ran out. Keep saying so until the clock goes away: the first message can get lost with the connection.
+      if (!l && performance.now() - told > 1500) { told = performance.now(); zero.current?.(); }
     };
     run();
     const t = setInterval(run, 100);
@@ -99,21 +100,31 @@ export function Toast({ text }: { text: string }) {
   return <AnimatePresence>{text && <motion.div className="toast" role="alert" initial={{ y: -60, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: -60, opacity: 0 }}>{text}</motion.div>}</AnimatePresence>;
 }
 
-export function AnswerBox({ q, tag, onShoot, onSkip, note, shakeKey, wrong = true, disabled, onType, cta = 'Shoot' }: { q: string; tag?: ReactNode; onShoot: (t: string) => void; onSkip?: () => void; note?: ReactNode; shakeKey?: number; wrong?: boolean; disabled?: boolean; onType?: (t: string) => void; cta?: string }) {
+export function AnswerBox({ q, tag, onShoot, onSkip, note, shakeKey, wrong = true, disabled, onType, suggest, cta = 'Shoot' }: { suggest?: string; q: string; tag?: ReactNode; onShoot: (t: string) => void; onSkip?: () => void; note?: ReactNode; shakeKey?: number; wrong?: boolean; disabled?: boolean; onType?: (t: string) => void; cta?: string }) {
   const [v, set] = useState('');
+  const [asked, setAsked] = useState('');
   const input = useRef<HTMLInputElement>(null);
+  // Only offer the correction while the box still holds what it corrects.
+  const fix = suggest && v && v === asked ? suggest : '';
   useEffect(() => { set(''); if (!disabled) input.current?.focus({ preventScroll: true }); }, [q, disabled]);
   const shake = useAnimationControls();
-  useEffect(() => { if (shakeKey) { set(''); input.current?.focus({ preventScroll: true }); if (wrong) void shake.start({ x: [0, -10, 9, -6, 4, 0], transition: { duration: 0.35 } }); } }, [shakeKey]);
+  useEffect(() => { if (!shakeKey) return;
+    input.current?.focus({ preventScroll: true });
+    if (suggest) return;
+    if (!wrong) return set('');
+    // Leave a wrong answer in place, selected: fix the spelling, or just type over it.
+    input.current?.select();
+    void shake.start({ x: [0, -10, 9, -6, 4, 0], transition: { duration: 0.35 } });
+  }, [shakeKey]);
   return (
-    <motion.form className="answer" key={q} onSubmit={(e) => { e.preventDefault(); if (v.trim() && !disabled) onShoot(v); }} animate={shake}>
+    <motion.form className="answer" key={q} onSubmit={(e) => { e.preventDefault(); if (v.trim() && !disabled) { setAsked(v); onShoot(fix || v); } }} animate={shake}>
       {tag && <div className="tag">{tag}</div>}
       <h2>{q}</h2>
       <div className="row">
         <input ref={input} value={v} disabled={disabled} onChange={(e) => { set(e.target.value); onType?.(e.target.value); }} placeholder="Type your answer" aria-label="Your answer" autoComplete="off" autoCorrect="off" autoCapitalize="words" spellCheck={false} enterKeyHint="go" maxLength={60} />
-        <Button type="submit" disabled={disabled || !v.trim()}>{cta}</Button>
+        <Button type="submit" disabled={disabled || !v.trim()}>{fix ? 'Yes' : cta}</Button>
       </div>
-      <div className="under"><span aria-live="polite">{note}</span>{onSkip && <button type="button" className="link" onClick={onSkip}>Skip</button>}</div>
+      <div className="under"><span aria-live="polite" className={!fix && shakeKey && wrong && note ? 'no' : ''}>{fix ? <>Did you mean <button type="submit" className="fix">{fix}</button>?</> : suggest ? null : note}</span>{onSkip && <button type="button" className="link" onClick={onSkip}>Skip</button>}</div>
     </motion.form>
   );
 }

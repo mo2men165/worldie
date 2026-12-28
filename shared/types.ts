@@ -8,8 +8,8 @@ export const TIER_NAMES = ['No goal', 'Tap-in', 'Tidy finish', 'Volley', 'Rocket
 export interface Kit { shirt: string; trim: string; shorts: string; skin: string; hair: string; number: number; style: 'plain' | 'stripes' | 'hoops' | 'sash' }
 export const DEFAULT_KIT: Kit = { shirt: '#e4572e', trim: '#fff3d6', shorts: '#1d2b4f', skin: '#c68a5c', hair: '#2a1a14', number: 9, style: 'plain' };
 
-export interface Goal { ok: true; answer: string; tier: Tier; points: number; pct: number; rebound: boolean; marked?: boolean }
-export interface Miss { ok: false; reason: 'wrong' | 'unknown' | 'used' | 'timeout' | 'skip'; heard?: string; final: boolean }
+export interface Goal { ok: true; answer: string; tier: Tier; points: number; pct: number }
+export interface Miss { ok: false; reason: 'spelling' | 'wrong' | 'unknown' | 'used' | 'timeout' | 'skip'; /** Who we think they meant. For 'spelling' it is a right answer, waiting for a yes. */ heard?: string; /** The prompt is over, not just this attempt. */ final: boolean }
 export type Verdict = Goal | Miss;
 
 export interface Prompt { id: string; q: string; left?: number }
@@ -30,7 +30,7 @@ export interface Profile { id: string; nick: string; kit: Kit; stats: Stats }
 export interface RoomSettings { mode: RoomMode; deck: Deck; rounds: number; seconds: number; lives: number }
 export interface RoomPlayer {
   id: string; nick: string; kit: Kit; online: boolean; score: number; lives: number; locked: boolean;
-  tries: number; result?: Verdict; tiers: Tier[];
+  result?: Verdict; tiers: Tier[];
 }
 export interface RoomView {
   code: string; host: string; phase: 'lobby' | 'answer' | 'reveal' | 'passing' | 'blast' | 'over'; settings: RoomSettings;

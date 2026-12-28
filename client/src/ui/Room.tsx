@@ -11,10 +11,11 @@ export function Room({ first, me, pitch, onExit, say }: { first: RoomView; me: s
   const [room, setRoom] = useState(first);
   const [mine, setMine] = useState<Verdict | null>(null);
   const [shake, setShake] = useState(0);
+  const [bad, setBad] = useState('');
   const [typing, setTyping] = useState('');
   const [pass, setPass] = useState<{ id: string; v: Verdict; n: number } | null>(null);
   const [emotes, setEmotes] = useState<{ n: number; id: string; e: string }[]>([]);
-  const n = useRef(0);
+  const n = useRef(0), tried = useRef('');
   useEffect(() => { const t = setInterval(() => socket.volatile.emit('room:ping'), 15_000); return () => clearInterval(t); }, []);
 
   useEffect(() => {
@@ -22,7 +23,8 @@ export function Room({ first, me, pitch, onExit, say }: { first: RoomView; me: s
     const event = (e: RoomEvent) => {
       if (e.type === 'verdict') {
         if (e.id === me) setMine(e.verdict);
-        if (!e.verdict.ok && e.id === me) setShake((s) => s + 1);
+        if (!e.verdict.ok && e.verdict.reason === 'spelling') { sfx.pop(); setShake((s) => s + 1); return; }
+        if (!e.verdict.ok && !e.verdict.final && e.id === me) { setShake((s) => s + 1); if (e.verdict.reason !== 'used') setBad(tried.current); }
         setPass({ id: e.id, v: e.verdict, n: ++n.current }); setTyping('');
       } else if (e.type === 'typing') setTyping(e.text);
       else { const k = ++n.current; sfx.pop(); setEmotes((l) => [...l.slice(-14), { n: k, id: e.id, e: e.emote }]); setTimeout(() => setEmotes((l) => l.filter((x) => x.n !== k)), 2400); }
@@ -30,8 +32,10 @@ export function Room({ first, me, pitch, onExit, say }: { first: RoomView; me: s
     socket.on('room:state', state); socket.on('room:event', event);
     return () => { socket.off('room:state', state); socket.off('room:event', event); };
   }, [me]);
-  useEffect(() => { setMine(null); setTyping(''); setPass(null); if (room.phase === 'answer' || room.phase === 'passing') sfx.whistle(); if (room.phase === 'over') { sfx.whistle(3); pitch?.confetti(220); if (room.winner === me) sfx.fanfare(); } }, [room.round, room.phase]);
+  useEffect(() => { if (room.phase === 'answer') setBad(''); setMine(null); setTyping(''); setPass(null); if (room.phase === 'answer' || room.phase === 'passing') sfx.whistle(); if (room.phase === 'over') { sfx.whistle(3); pitch?.confetti(220); if (room.winner === me) sfx.fanfare(); } }, [room.round, room.phase]);
 
+  const suggest = mine && !mine.ok && mine.reason === 'spelling' ? mine.heard : undefined;
+  const answer = async (text: string | null) => { if (text) tried.current = text; const r = await call('room:answer', { text }); if (r.error) say(r.error); };
   const leave = () => { void call('room:leave'); onExit(); };
   const self = room.players.find((p) => p.id === me);
   const host = room.host === me;
@@ -51,13 +55,13 @@ export function Room({ first, me, pitch, onExit, say }: { first: RoomView; me: s
           <Sheet key={`a${room.round}`} pitch={pitch}>
             <Clock ms={room.msLeft} total={room.settings.seconds} id={`r${room.round}`} />
             {self.locked
-              ? <div className="answer"><h2>{room.prompt.q}</h2><p className="wait">{mine?.ok ? `Locked in: ${mine.answer}` : 'No goal this round'}. Waiting for the others…</p></div>
-              : <AnswerBox q={room.prompt.q} shakeKey={shake} note={mine && !mine.ok ? `${missText(mine)}. Rebound! One more try for 60%.` : 'Same answer as a mate? You’re marked: half points each'} onShoot={(t) => void call('room:answer', { text: t })} />}
+              ? <div className="answer"><h2>{room.prompt.q}</h2><p className="wait">{mine?.ok ? `Locked in: ${mine.answer}` : 'You’re in'}. Waiting for the others…</p></div>
+              : <AnswerBox q={room.prompt.q} shakeKey={shake} note={mine && !mine.ok ? `${missText(mine)}. Keep trying!` : 'The rarer the answer, the better the goal'} suggest={suggest} onShoot={(t) => void answer(t)} onSkip={() => void answer(null)} />}
             <Locks players={room.players} />
           </Sheet>
         )}
-        {room.phase === 'reveal' && <Reveals key={`v${room.round}`} {...{ room, me, pitch, say }} />}
-        {(room.phase === 'passing' || room.phase === 'blast') && <HotBall key="hot" {...{ room, me, pitch, typing, pass, shake, emotes }} />}
+        {room.phase === 'reveal' && <Reveals key={`v${room.round}`} {...{ room, me, pitch, say, bad }} />}
+        {(room.phase === 'passing' || room.phase === 'blast') && <HotBall key="hot" {...{ room, me, pitch, typing, pass, shake, emotes, suggest, answer }} />}
         {room.phase === 'over' && <Over key="over" {...{ room, me, host, pitch, leave }} />}
       </AnimatePresence>
       {room.phase !== 'lobby' && room.phase !== 'passing' && room.phase !== 'blast' && <Floating emotes={emotes} players={room.players} />}
@@ -103,7 +107,7 @@ function Lobby({ room, me, host, pitch, say, emotes }: { room: RoomView; me: str
 }
 
 /** Everyone's shot, worst to best, in their own kit. */
-function Reveals({ room, me, pitch, say }: { room: RoomView; me: string; pitch: Pitch | null; say: (t: string) => void }) {
+function Reveals({ room, me, pitch, say, bad }: { room: RoomView; me: string; pitch: Pitch | null; say: (t: string) => void; bad: string }) {
   const [frozen] = useState(room);
   const order = useMemo(() => [...frozen.players].filter((p) => p.result).sort((a, b) => pts(a) - pts(b)), [frozen]);
   const [i, setI] = useState(0);
@@ -115,8 +119,7 @@ function Reveals({ room, me, pitch, say }: { room: RoomView; me: string; pitch: 
         const p = order[k], v = p.result!, t0 = performance.now();
         setI(k); setHit(false);
         if (v.ok) await pitch?.shoot(v.tier, { kit: p.kit, quick: v.tier < 5 && order.length > 3 }, () => live && setHit(true));
-        else if (v.reason === 'timeout') { setHit(true); await wait(900); }
-        else { setTimeout(() => live && setHit(true), 700); await pitch?.shoot(0, { kit: p.kit, quick: true }); }
+        else { setHit(true); await wait(900); }
         if (live) { setHit(true); await wait(Math.max(350, 2300 - (performance.now() - t0))); }
       }
       if (live) setI(order.length);
@@ -132,10 +135,10 @@ function Reveals({ room, me, pitch, say }: { room: RoomView; me: string; pitch: 
       <AnimatePresence>{p && v && hit && <motion.div key={p.id} className="slam-wrap" exit={{ opacity: 0 }}><Slam text={v.ok ? TIER_NAMES[v.tier].toUpperCase() : 'NO GOAL'} tier={v.ok ? v.tier : 0} size={v.ok && v.tier === 5 ? 'big' : 'mid'} /></motion.div>}</AnimatePresence>
       <Sheet pitch={pitch}>
         <p className="quiet">{frozen.prompt?.q}</p>
-        {p && v && <motion.div className="caption" key={p.id} initial={{ x: 60, opacity: 0 }} animate={{ x: 0, opacity: 1 }}><Avatar kit={p.kit} size={46} /><div><small>{p.nick}</small><h3>{v.ok ? v.answer : missText(v)}</h3>{v.ok && <p>{pctText(v.pct)} say that{v.marked ? ' · marked by a mate, half points' : ''}{v.rebound ? ' · rebound' : ''}</p>}</div>{v.ok && hit && <motion.b className="plus" style={{ color: TIER_COLOR[v.tier] }} initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ type: 'spring', stiffness: 500, damping: 14 }}>+{v.points}</motion.b>}</motion.div>}
+        {p && v && <motion.div className="caption" key={p.id} initial={{ x: 60, opacity: 0 }} animate={{ x: 0, opacity: 1 }}><Avatar kit={p.kit} size={46} /><div><small>{p.nick}</small><h3>{v.ok ? v.answer : missText(v)}</h3>{v.ok && <p>{pctText(v.pct)} say that</p>}</div>{v.ok && hit && <motion.b className="plus" style={{ color: TIER_COLOR[v.tier] }} initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ type: 'spring', stiffness: 500, damping: 14 }}>+{v.points}</motion.b>}</motion.div>}
         <ol className="table">{table.map((x) => <motion.li layout key={x.id} transition={{ type: 'spring', stiffness: 420, damping: 34 }} className={x.id === me ? 'me' : ''}><i style={{ background: x.counted ? TIER_COLOR[x.result?.ok ? x.result.tier : 0] : 'transparent' }} /><span>{x.nick}</span><b><Count to={x.shown} /></b></motion.li>)}</ol>
         {done && frozen.reveal && <RevealList reveal={frozen.reveal} />}
-        {done && mine && !mine.ok && mine.heard && <Claim prompt={frozen.prompt?.id} text={mine.heard} say={say} />}
+        {done && mine && !mine.ok && <Claim prompt={frozen.prompt?.id} text={bad} say={say} />}
       </Sheet>
     </>
   );
@@ -143,7 +146,7 @@ function Reveals({ room, me, pitch, say }: { room: RoomView; me: string; pitch: 
 const pts = (p: RoomPlayer) => (p.result?.ok ? p.result.points : 0);
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-function HotBall({ room, me, pitch, typing, pass, shake, emotes }: { room: RoomView; me: string; pitch: Pitch | null; typing: string; pass: { id: string; v: Verdict; n: number } | null; shake: number; emotes: { n: number; id: string; e: string }[] }) {
+function HotBall({ room, me, pitch, typing, pass, shake, emotes, suggest, answer }: { suggest?: string; answer: (t: string) => Promise<void>; room: RoomView; me: string; pitch: Pitch | null; typing: string; pass: { id: string; v: Verdict; n: number } | null; shake: number; emotes: { n: number; id: string; e: string }[] }) {
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 600, h: 320 });
   const [mineTyped, setMineTyped] = useState('');
@@ -156,7 +159,7 @@ function HotBall({ room, me, pitch, typing, pass, shake, emotes }: { room: RoomV
   const at = (id?: string) => { const i = Math.max(0, room.players.findIndex((p) => p.id === id)), a = (i / n) * Math.PI * 2 - Math.PI / 2; return { x: size.w / 2 + Math.cos(a) * (size.w / 2 - 54), y: size.h / 2 + Math.sin(a) * (size.h / 2 - 54) }; };
   const ball = at(room.holder), speech = mine ? mineTyped : typing;
   return (
-    <motion.div className="hot" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+    <motion.div className="hotball" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
       <motion.div className={`ring h${room.heat}`} ref={box} animate={blast ? { x: [0, -16, 14, -9, 6, 0] } : {}} transition={{ duration: 0.5 }}>
         {room.players.map((p) => { const { x, y } = at(p.id), out = p.lives <= 0; return (
           <div key={p.id} className={`seat ${out ? 'out' : ''} ${p.id === room.holder && !blast ? 'hold' : ''}`} style={{ left: x, top: y }}>
@@ -171,7 +174,7 @@ function HotBall({ room, me, pitch, typing, pass, shake, emotes }: { room: RoomV
       </motion.div>
       {room.prompt && <Sheet pitch={pitch}>
         {blast ? <div className="answer"><h2>{room.players.find((p) => p.id === room.blasted)?.nick} got caught</h2><p className="wait">New ball coming up…</p></div>
-          : <AnswerBox q={room.prompt.q} tag={mine ? 'You’ve got it!' : `${room.players.find((p) => p.id === room.holder)?.nick}’s ball`} disabled={!mine} cta="Pass" shakeKey={shake} note={room.used?.length ? `Gone: ${room.used.slice(-5).join(', ')}` : 'Any answer works. Just be quick.'} onType={(t) => { setMineTyped(t); socket.volatile.emit('room:typing', { text: t }); }} onShoot={(t) => void call('room:answer', { text: t })} />}
+          : <AnswerBox q={room.prompt.q} tag={mine ? 'You’ve got it!' : `${room.players.find((p) => p.id === room.holder)?.nick}’s ball`} disabled={!mine} cta="Pass" shakeKey={shake} note={room.used?.length ? `Gone: ${room.used.slice(-5).join(', ')}` : 'Any answer works. Just be quick.'} onType={(t) => { setMineTyped(t); socket.volatile.emit('room:typing', { text: t }); }} suggest={suggest} onShoot={(t) => void answer(t)} />}
       </Sheet>}
     </motion.div>
   );

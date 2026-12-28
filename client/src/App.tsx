@@ -1,7 +1,7 @@
 import { AnimatePresence, MotionConfig } from 'motion/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Deck, Profile, RoomView, SoloMode } from '../../shared/types.ts';
-import { call, hello, here, socket } from './net.ts';
+import { call, hello, insist, here, socket } from './net.ts';
 import { Pitch } from './pitch/engine.ts';
 import { isMuted, setMuted, unlock } from './pitch/sound.ts';
 import { Toast } from './ui/bits.tsx';
@@ -42,7 +42,8 @@ export function App() {
     void call<{ profile: Profile }>('me').then((r) => r.profile && setMe(r.profile));
   }, []);
   const enter = useCallback(async (c?: string) => {
-    const r = await call<{ room: RoomView }>(c ? 'room:join' : 'room:create', { code: c });
+    const r = c ? await insist<{ room: RoomView }>('room:join', { code: c }, () => code.current === c || !code.current) : await call<{ room: RoomView }>('room:create');
+    if (r.lost && c) return;
     if (r.error) { say(r.error); code.current = here.room = ''; history.replaceState(null, '', '/'); setScreen((s) => (s.at === 'room' ? { at: 'home' } : s)); return; }
     code.current = here.room = r.room.code; history.replaceState(null, '', `/?room=${r.room.code}`);
     setScreen({ at: 'room', room: r.room });

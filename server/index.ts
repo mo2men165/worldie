@@ -62,7 +62,6 @@ io.on('connection', (socket: Socket) => {
     await socket.join(`u:${id}`);
     // Reconnecting mid-game: take the seat back before handling anything sent in the meantime.
     if (auth.room) await enter(codeOf(auth.room));
-    void store.refresh().catch(() => {});
   };
   const codeOf = (v: unknown) => text(v, 8).toUpperCase();
   const act = <T,>(fn: (r: Room) => T) => (code ? hub.act(code, fn) : undefined);
@@ -105,7 +104,7 @@ io.on('connection', (socket: Socket) => {
     return out;
   };
   on('solo:next', () => solo((r) => ({ view: r.next() })));
-  on('solo:answer', (d) => solo((r) => r.answer(d.text === null ? null : text(d.text, 60))));
+  on('solo:answer', (d) => solo((r) => r.answer(d.text === null ? null : text(d.text, 60), d.index)));
 
   on('board', async (d) => {
     const day = Number.isInteger(d.day) ? Math.min(d.day, today()) : today();
@@ -142,7 +141,7 @@ io.on('connection', (socket: Socket) => {
   on('room:settings', (d) => act((r) => r.configure(me!.id, d)));
   on('room:start', async () => { const error = await act((r) => r.start(me!.id)); return error ? { error } : {}; });
   on('room:lobby', () => act((r) => r.toLobby(me!.id)));
-  on('room:answer', (d) => act((r) => r.answer(me!.id, text(d.text, 60))));
+  on('room:answer', (d) => act((r) => r.answer(me!.id, d.text === null ? null : text(d.text, 60))));
   on('room:typing', (d) => { if (code) hub.typing(code, me!.id, text(d.text, 40)); });
   on('room:emote', (d) => { if (code && EMOTES.includes(d.emote)) hub.signal(code, { type: 'emote', id: me!.id, emote: d.emote }); });
 

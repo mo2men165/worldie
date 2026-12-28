@@ -18,16 +18,28 @@ export const here = { room: '' };
 export const socket = io({ transports: ['websocket'], reconnectionDelay: 250, reconnectionDelayMax: 4000, auth: (cb) => cb({ token: token(), kit: starterKit(), room: here.room }) });
 
 let busy = 0, touched = 0, since = 0, recycle = 0;
-export async function call<T = any>(name: string, data: object = {}): Promise<T & { error?: string }> {
+export async function call<T = any>(name: string, data: object = {}): Promise<T & { error?: string; lost?: boolean }> {
   busy++; touched = Date.now();
-  try { return await socket.timeout(8000).emitWithAck(name, data); } catch { return { error: 'Lost the connection, trying again' } as any; } finally { busy--; }
+  try { return await socket.timeout(5000).emitWithAck(name, data); } catch {
+    // No answer on a line that claims to be up means it's dead: the internet went away without saying so.
+    if (socket.connected && Date.now() - since > 5000) redial();
+    return { error: 'Lost the connection, trying again', lost: true } as any;
+  } finally { busy--; }
 }
+/** For messages that are safe to repeat: keeps trying until the server answers or nobody is waiting any more. */
+export async function insist<T = any>(name: string, data: object = {}, wanted: () => boolean = () => true) {
+  let r = await call<T>(name, data);
+  while (r.lost && wanted()) { await new Promise((d) => setTimeout(d, 400)); r = await call<T>(name, data); }
+  return r;
+}
+const redial = () => { since = Date.now(); socket.disconnect().connect(); };
+addEventListener('online', redial);
 export const hello = async () => {
   since = Date.now();
-  const r = await call<{ profile: Profile; day: number; recycle: number }>('hello');
+  const r = await insist<{ profile: Profile; day: number; recycle: number }>('hello');
   recycle = r.recycle ?? 0;
   return r;
 };
 // The host may cut long connections. Swap ours for a new one while nothing is happening, before that can land mid-answer.
 addEventListener('keydown', () => { touched = Date.now(); });
-setInterval(() => { if (recycle && socket.connected && !busy && Date.now() - since > recycle && Date.now() - touched > 2500) { since = Date.now(); socket.disconnect().connect(); } }, 500);
+setInterval(() => { if (recycle && socket.connected && !busy && Date.now() - since > recycle && Date.now() - touched > 2500) redial(); }, 500);
