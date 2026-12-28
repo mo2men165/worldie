@@ -1,1 +1,40 @@
-# worldie
+# Worldie
+
+Football trivia for you and your mates. You get a prompt, you name a correct answer, and the rarer it is **for that prompt**, the better the goal you score.
+
+- **Shootout**: up to 12 in a room answer the same prompt in secret, then watch each other's goals.
+- **Hot Ball**: name an answer to pass the ball before it blows.
+- **Daily**, **Endless** and **Blitz** to play alone.
+
+No sign-up, ads or daily limits.
+
+## Run it
+
+```bash
+npm install
+npm run dev
+```
+
+Open http://localhost:5173. Without `MONGODB_URI` everything is kept in memory and resets on restart.
+
+`npm test` runs the rules and room tests. `npm run build && npm start` runs the production build on `PORT` (3001 by default).
+
+## How rarity works
+
+Every answer has an estimated pick rate per prompt, from hand rankings for the big prompts and career data (appearances, era, fame) for the rest. Real first answers from your group are mixed in, and count for more than the estimate after 150 plays of a prompt. See `shared/scoring.ts` and `server/catalog.ts`.
+
+## Layout
+
+| Path | What |
+| --- | --- |
+| `server/` | Express and Socket.IO. Owns all rules, rooms and scores |
+| `client/src/pitch/` | The canvas match engine and synthesised sound |
+| `client/src/ui/` | React screens |
+| `data/game.json` | Built prompts and answers |
+| `scripts/` | Rebuilds the data: `npm run data:fetch`, then `npm run data:build` |
+
+Player data comes from [Wikidata](https://www.wikidata.org) (CC0), so a few facts will be missing or wrong. To correct an estimate or a list, edit `scripts/estimates.ts` and rebuild.
+
+## Deploy
+
+`render.yaml` describes one Render web service. Set `MONGODB_URI` to a MongoDB connection string. Run a single instance: live rooms are held in memory.
