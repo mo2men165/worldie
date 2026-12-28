@@ -4,6 +4,8 @@ import { byDeck, type GamePrompt } from './catalog.ts';
 export const today = () => Math.floor(Date.now() / 86_400_000);
 /** Day 1 is launch day. */
 export const FIRST_DAY = 20815;
+/** The day the second wave of prompts joined the Daily. Earlier days must keep drawing from the first wave, or their tables would stop matching. */
+export const SECOND_WAVE = 20816;
 
 export function seeded(seed: number) {
   let a = seed >>> 0;
@@ -45,7 +47,7 @@ export function dailyPrompts(day: number, deck: Deck): GamePrompt[] {
     if (dailies.has(`${deck}:${d}`)) continue;
     const recent = new Set<string>();
     for (let b = Math.max(FIRST_DAY, d - 14); b < d; b++) dailies.get(`${deck}:${b}`)!.forEach((p) => recent.add(p.id));
-    dailies.set(`${deck}:${d}`, deal(deck, 7, { seen: recent, rnd: seeded(d * 7919 + (deck === 'deep' ? 104729 : 0)) }));
+    dailies.set(`${deck}:${d}`, deal(deck, 7, { seen: recent, filter: (p) => d >= SECOND_WAVE || p.wave !== 2, rnd: seeded(d * 7919 + (deck === 'deep' ? 104729 : 0)) }));
   }
   return [...dailies.get(`${deck}:${day}`)!];
 }

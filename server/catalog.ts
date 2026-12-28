@@ -6,7 +6,7 @@ import { pointsOf, rarity, tierOf } from '../shared/scoring.ts';
 
 /** [name, aliases, fame] */
 type RawEntity = [string, string[], number];
-interface RawPrompt { id: string; q: string; deck: Deck; pool: 'p' | 'c' | 'n'; a: [number, number][]; hot?: 1; blitz?: 1; group: string }
+interface RawPrompt { id: string; q: string; deck: Deck; pool: 'p' | 'c' | 'n'; a: [number, number][]; hot?: 1; blitz?: 1; wave?: 2; group: string }
 interface Entity { name: string; fame: number; full: string[]; short: string[]; words: string[][]; sounds: string[] }
 export interface GamePrompt extends Omit<RawPrompt, 'a'> { answers: Map<number, number>; top: number; spread: number }
 
@@ -86,7 +86,9 @@ export function match(prompt: GamePrompt, input: string): Match {
   // Namesakes can differ by an accent alone, so the one spelt exactly like this goes first.
   let id = best((e) => e.full.includes(text) && !missesAccent(input, e.name));
   if (id < 0) id = best((e) => e.full.includes(text));
-  if (id < 0) id = best((e) => e.short.includes(text));
+  // A better-known player's full name is theirs alone: "Frank Lampard" is not Frank Lampard Sr.
+  const known = everyone[prompt.pool].get(text), exact = known !== undefined && pool[known].full.includes(text);
+  if (id < 0) id = best((e) => e.short.includes(text) && !(exact && text.includes(' ') && pool[known].fame > e.fame));
   const found = (kind: 'hit' | 'spelling'): Match => ({ kind: missesAccent(input, pool[id].name) ? 'spelling' : kind, id, name: pool[id].name });
   if (id >= 0) return found('hit');
 
@@ -96,8 +98,8 @@ export function match(prompt: GamePrompt, input: string): Match {
     const c = closeness(pool[i], text, heard, words, person);
     if (c < low || (c === low && c < Infinity && w > est)) { low = c; est = w; id = i; }
   }
-  const known = everyone[prompt.pool].get(text);
-  if (known !== undefined && pool[known].full.includes(text)) return { kind: 'wrong', name: pool[known].name };
+  // Unless it belongs to somebody obscure and a star who is a right answer is a letter or two away.
+  if (exact && !(person && id >= 0 && low <= 1 && pool[known].fame < 15 && pool[id].fame >= 60)) return { kind: 'wrong', name: pool[known].name };
   // Right words, just without the "FC" or in another order.
   if (low <= 0.1) return found('hit');
   // Spelt exactly like someone else? Then it's them, unless it's only a surname and a right answer is a letter away.

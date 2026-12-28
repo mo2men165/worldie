@@ -168,7 +168,7 @@ export class Room {
     else if (this.phase === 'passing' && text) this.pass(s, text);
   }
   private deal(n: number, filter?: (p: GamePrompt) => boolean) { return deal(this.s.settings.deck, n, { seen: new Set(this.s.seen), filter }).map((p) => p.id); }
-  private show(id: string) { this.s.prompt = id; this.s.seen = [...this.s.seen.filter((x) => x !== id), id].slice(-300); this.s.round++; }
+  private show(id: string) { this.s.prompt = id; this.s.seen = [...this.s.seen.filter((x) => x !== id), id].slice(-1200); this.s.round++; }
 
   // ------------------------------------------------------------ Shootout
   private ask() {

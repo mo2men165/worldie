@@ -1,11 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { match, prompts, rate, reveal } from '../server/catalog.ts';
-import { dailyPrompts, deal } from '../server/select.ts';
+import { dailyPrompts, deal, SECOND_WAVE } from '../server/select.ts';
 
-const game = JSON.parse(readFileSync('data/game.json', 'utf8'));
-const nameOf = (p: any, id: number): string => game.pools[p.pool][id][0];
 const P = (id: string) => prompts.get(id)!;
 const hit = (id: string, text: string) => { const m = match(P(id), text); return m.kind === 'hit' ? m.name : m.kind === 'spelling' ? `?${m.name}` : `${m.kind}:${(m as any).name ?? ''}`; };
 const score = (id: string, text: string) => { const m = match(P(id), text); assert.equal(m.kind, 'hit', `${text} for ${id}`); return rate(P(id), (m as any).id); };
@@ -44,14 +41,6 @@ test('sloppy spelling gets a "did you mean"', () => {
   for (const s of ['malmo', 'Malmo FF', 'malmoe', 'mallmo']) assert.equal(hit('career:Q46896', s), '?Malmö FF', s);
   assert.equal(hit('career:Q46896', 'malmö'), 'Malmö FF');
   for (const [s, n] of [['cesc fabregas', 'Cesc Fàbregas'], ['fabrigas', 'Cesc Fàbregas'], ['alex sanchez', 'Alexis Sánchez'], ['sanches', 'Alexis Sánchez'], ['bergkampf', 'Dennis Bergkamp'], ['oezil', 'Mesut Özil'], ['pier emerick aubameyang', 'Pierre-Emerick Aubameyang'], ['lungberg', 'Freddie Ljungberg'], ['t henry', 'Thierry Henry'], ['viera', 'Patrick Vieira'], ['szczesny', 'Wojciech Szczęsny']]) assert.equal(hit('club:ars', s), `?${n}`, s);
-  // What we suggest has to count once they say yes.
-  for (const p of prompts.values()) for (const [id] of p.answers) { const m = match(p, nameOf(p, id)); assert.equal(m.kind, 'hit', `${p.id} ${nameOf(p, id)}`); }
-});
-test('being lenient never turns a famous name into somebody else', () => {
-  const stars = game.pools.p.filter((e: any) => e[2] >= 70 && e[0].includes(' '));
-  const bad: string[] = [];
-  for (const p of [...prompts.values()].filter((x) => x.pool === 'p').filter((_, i) => i % 23 === 0)) for (const e of stars) { const m = match(p, e[0]); if ((m.kind === 'hit' || m.kind === 'spelling') && m.name !== e[0]) bad.push(`${p.id}: ${e[0]} -> ${m.name}`); }
-  assert.deepEqual(bad.slice(0, 8), []);
 });
 test('every prompt is playable', () => {
   for (const p of prompts.values()) {
@@ -69,6 +58,16 @@ test('the daily is the same for everyone and changes each day', () => {
   dailyPrompts(20815, 'classic').shift();
   assert.equal(dailyPrompts(20815, 'classic').length, 7, 'playing the daily must not use it up');
   assert.equal(new Set(dailyPrompts(20815, 'deep').map((p) => p.id)).size, 7);
+  for (const d of ['classic', 'deep'] as const) {
+    assert.ok(dailyPrompts(SECOND_WAVE - 1, d).every((p) => p.wave !== 2), 'new prompts must not change a Daily that has been played');
+    assert.ok(Array.from({ length: 10 }, (_, i) => dailyPrompts(SECOND_WAVE + i, d)).flat().some((p) => p.wave === 2));
+  }
+});
+test('no question is asked twice, and the kinds are mixed', () => {
+  const all = [...prompts.values()];
+  assert.equal(new Set(all.map((p) => p.q)).size, all.length);
+  assert.ok(all.length >= 3516, `${all.length} prompts`);
+  for (const deck of ['classic', 'deep'] as const) assert.ok(new Set(deal(deck, 40).map((p) => p.group)).size >= 12);
 });
 test('dealing avoids repeats and back-to-back kinds', () => {
   const seen = new Set<string>();

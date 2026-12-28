@@ -1,7 +1,9 @@
 /** Turns data/raw.json plus the hand-ranked estimates into the prompts the game serves (data/game.json). */
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { norm } from '../shared/names.ts';
 import { CLUBS, NATIONS, TOURNAMENTS } from './sources.ts';
+import { MORE_CLUB_ALIASES } from './more-estimates.ts';
+import { morePrompts } from './more-prompts.ts';
 import { CLUB_ALIASES, CLUB_RANKS, CLUB_SETS, NATION_ALIASES, NATION_RANKS, NATION_SETS, NICKNAMES, PLAYER_SETS } from './estimates.ts';
 
 type Spell = { p: string; from?: number; to?: number; apps?: number };
@@ -88,14 +90,15 @@ const player = (q: string) => {
 const things = (pool: 'c' | 'n', aliases: Record<string, string>) => {
   const seen = new Map<string, number>();
   return (name: string, links = 60) => {
-    const known = Object.keys(aliases).find((k) => [k, ...aliases[k].split(',')].some((x) => norm(x) === norm(name))) ?? name;
-    if (!seen.has(known)) seen.set(known, pools[pool].push([known, aliases[known]?.split(',') ?? [], links]) - 1);
+    // A team's own name comes first: Russia is not the Soviet Union, though it may be typed for it.
+    const known = name in aliases ? name : Object.keys(aliases).find((k) => [k, ...aliases[k].split(',')].some((x) => norm(x) === norm(name))) ?? name;
+    if (!seen.has(known)) seen.set(known, pools[pool].push([known, aliases[known]?.split(',').filter(Boolean) ?? [], links]) - 1);
     return seen.get(known)!;
   };
 };
-const club = things('c', CLUB_ALIASES), nation = things('n', NATION_ALIASES);
+const club = things('c', { ...CLUB_ALIASES, ...MORE_CLUB_ALIASES }), nation = things('n', NATION_ALIASES);
 
-interface Out { id: string; q: string; deck: 'classic' | 'deep'; pool: 'p' | 'c' | 'n'; a: [number, number][]; group: string; hot?: 1; blitz?: 1 }
+interface Out { id: string; q: string; deck: 'classic' | 'deep'; pool: 'p' | 'c' | 'n'; a: [number, number][]; group: string; hot?: 1; blitz?: 1; wave?: 2 }
 const out: Out[] = [];
 function emit(id: string, q: string, deck: 'classic' | 'deep' | 'auto', group: string, w: Weights, min = 6) {
   const known = [...w.keys()].filter((p) => meta[p].l >= 45).length;
@@ -129,7 +132,7 @@ for (const n of NATIONS) {
   emit(`nat:${n.id}`, `Name a player who has played for ${n.name}`, NATION_RANKS[n.id] || ['ned', 'ita', 'bel', 'cro'].includes(n.id) ? 'classic' : 'deep', 'nation', nationW[n.id]);
   for (const c of CLUBS) {
     if (c.name.startsWith(n.name)) continue;
-    emit(`nc:${n.id}:${c.id}`, `Name ${/^[AEIOU]/.test(n.adj) ? 'an' : 'a'} ${n.adj} international who has played for ${c.name}`, c.big ? 'auto' : 'deep', 'nation-club', cross(nationW[n.id], clubW[c.id]));
+    emit(`nc:${n.id}:${c.id}`, `Name ${/^[AEIOU]/.test(n.adj) && n.adj !== 'Uruguayan' ? 'an' : 'a'} ${n.adj} international who has played for ${c.name}`, c.big ? 'auto' : 'deep', 'nation-club', cross(nationW[n.id], clubW[c.id]));
   }
   for (const t of TOURNAMENTS) {
     const inSquad = new Set(raw.tournaments[t.id]);
@@ -193,8 +196,26 @@ for (const [title, c] of Object.entries(raw.careers)) {
   out.push({ id: `career:${c.q}`, q: `Name a club ${shown} has played for`, deck: (meta[c.q]?.l ?? 0) >= 80 ? 'classic' : 'deep', pool: 'c', group: 'career', a: [...w].sort((a, b) => b[1] - a[1]).map(([i, v]) => [i, Number((v / total).toPrecision(3))]) });
 }
 
+// Second wave: only ever appended, so the first wave's answers and values don't move.
+const first = out.length;
+if (existsSync('data/raw-more.json')) {
+  const more = JSON.parse(readFileSync('data/raw-more.json', 'utf8'));
+  for (const [q, m] of Object.entries(more.meta as Record<string, Meta>)) if (m.n) meta[q] ??= m;
+  const ids = new Set(out.map((o) => o.id)), oldQuestions = new Set(out.map((o) => o.q));
+  morePrompts({
+    raw, more, meta, NOW, clubW, nationW, squad, autoClub, autoNation, top, cross, fame, player, club, nation, oldQuestions, has: (id) => ids.has(id),
+    clubName: (n) => { const base = clean(n); return FIX[base] ?? base; },
+    add: (p) => { if (ids.has(p.id) || oldQuestions.has(p.q)) return; ids.add(p.id); oldQuestions.add(p.q); out.push({ ...p, wave: 2 }); },
+  });
+}
+console.log('first wave', first, 'second wave', out.length - first);
+
 // Everyone else famous, so a wrong name can still be recognised as a real player.
 for (const q of Object.keys(meta)) if (meta[q].l >= 25) player(q);
+// A full name belongs to the better-known player: "Frank Lampard" is never his father.
+const owner = new Map<string, number>();
+for (const [n, , l] of pools.p) owner.set(norm(n), Math.max(owner.get(norm(n)) ?? 0, l));
+for (const e of pools.p) e[1] = e[1].filter((x) => !norm(x).includes(' ') || (owner.get(norm(x)) ?? 0) <= e[2]);
 writeFileSync('data/game.json', JSON.stringify({ pools, prompts: out }));
 
 const count = (f: (o: Out) => string) => JSON.stringify(out.reduce<Record<string, number>>((m, o) => ({ ...m, [f(o)]: (m[f(o)] ?? 0) + 1 }), {}));

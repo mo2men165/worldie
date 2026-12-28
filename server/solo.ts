@@ -36,7 +36,7 @@ export class Solo {
   /** Runs are saved between messages, so a player can carry on after reconnecting to another server. */
   dump(): SoloState {
     const { mode, deck, day, score, index, combo, over, practice, lives, history, endsAt, last, settled } = this;
-    return { mode, deck, day, score, index, combo, over, practice, lives, history, endsAt, last, settled, prompt: this.prompt?.id ?? null, used: [...this.used], queue: this.queue.map((p) => p.id), seen: [...this.seen].slice(-300) };
+    return { mode, deck, day, score, index, combo, over, practice, lives, history, endsAt, last, settled, prompt: this.prompt?.id ?? null, used: [...this.used], queue: this.queue.map((p) => p.id), seen: [...this.seen].slice(-1200) };
   }
   static load({ prompt, used, queue, seen, mode, deck, ...rest }: SoloState, p: Profile, store: Store): Solo {
     const s: Solo = Object.create(Solo.prototype);
