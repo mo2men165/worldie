@@ -15,6 +15,7 @@ export function Room({ first, me, pitch, onExit, say }: { first: RoomView; me: s
   const [pass, setPass] = useState<{ id: string; v: Verdict; n: number } | null>(null);
   const [emotes, setEmotes] = useState<{ n: number; id: string; e: string }[]>([]);
   const n = useRef(0);
+  useEffect(() => { const t = setInterval(() => socket.volatile.emit('room:ping'), 15_000); return () => clearInterval(t); }, []);
 
   useEffect(() => {
     const state = (v: RoomView) => setRoom(v);

@@ -1,41 +1,54 @@
-import { MongoClient, type Collection } from 'mongodb';
+import { MongoClient, type Collection, type Db } from 'mongodb';
 import type { Deck, Kit, LeaderRow, Profile, Stats, Tier } from '../shared/types.ts';
 import { DEFAULT_KIT, EMPTY_STATS } from '../shared/types.ts';
+import type { SoloState } from './solo.ts';
 import { answerKey, answersByKey, noPicks, prompts, type Picks } from './catalog.ts';
 
 export interface DailyRow extends LeaderRow { day: number; deck: Deck }
 interface PickDoc { _id: string; plays: number; by: Record<string, number> }
 interface ProfileDoc extends Omit<Profile, 'id'> { _id: string }
+interface RunDoc { _id: string; state: SoloState; expires: Date }
 interface ReportDoc { prompt: string; q: string; text: string; by: string; at: Date }
 
 /**
- * Everything is served from memory and written through to MongoDB.
+ * MongoDB is the source of truth, because several servers may be running at once. Pick rates are
+ * the exception: they are read from memory and refreshed now and then.
  * Without MONGODB_URI the game still runs, it just forgets on restart.
  */
 export class Store {
   private client?: MongoClient;
-  private c?: { profiles: Collection<ProfileDoc>; picks: Collection<PickDoc>; firsts: Collection<{ _id: string }>; dailies: Collection<DailyRow & { _id: string }>; reports: Collection<ReportDoc> };
+  db?: Db;
+  private c?: { profiles: Collection<ProfileDoc>; picks: Collection<PickDoc>; firsts: Collection<{ _id: string }>; dailies: Collection<DailyRow & { _id: string }>; reports: Collection<ReportDoc>; runs: Collection<RunDoc> };
   private profiles = new Map<string, Profile>();
   private picks = new Map<string, Picks>();
   private firsts = new Set<string>();
   private dailies = new Map<string, DailyRow>();
+  private runs = new Map<string, SoloState>();
+  private readAt = 0;
   private memoryReports: ReportDoc[] = [];
   get persistent() { return !!this.c; }
 
   async connect(uri?: string) {
     if (!uri) { console.warn('MONGODB_URI is not set: scores and profiles will be lost on restart'); return; }
-    this.client = new MongoClient(uri, { serverSelectionTimeoutMS: 10_000 });
+    this.client = new MongoClient(uri, { serverSelectionTimeoutMS: 10_000, maxPoolSize: 8 });
     await this.client.connect();
-    const db = this.client.db(process.env.MONGODB_DB ?? 'worldie');
-    this.c = { profiles: db.collection('profiles'), picks: db.collection('picks'), firsts: db.collection('firsts'), dailies: db.collection('dailies'), reports: db.collection('reports') };
+    const db = (this.db = this.client.db(process.env.MONGODB_DB ?? 'worldie'));
+    this.c = { profiles: db.collection('profiles'), picks: db.collection('picks'), firsts: db.collection('firsts'), dailies: db.collection('dailies'), reports: db.collection('reports'), runs: db.collection('runs') };
     await this.c.dailies.createIndex({ day: 1, deck: 1, score: -1 });
+    await this.c.runs.createIndex({ expires: 1 }, { expireAfterSeconds: 0 });
+    await this.refresh();
+    console.log(`MongoDB connected, ${this.picks.size} prompts have picks`);
+  }
+  /** Picks up what players on other servers have been answering. */
+  async refresh() {
+    if (!this.c || Date.now() - this.readAt < 60_000) return;
+    this.readAt = Date.now();
     for await (const d of this.c.picks.find()) {
       const prompt = prompts.get(d._id);
       if (!prompt) continue;
       const ids = answersByKey(prompt);
       this.picks.set(d._id, { plays: d.plays, by: new Map(Object.entries(d.by ?? {}).filter(([k]) => ids.has(k)).map(([k, v]) => [ids.get(k)!, v])) });
     }
-    console.log(`MongoDB connected, ${this.picks.size} prompts have picks`);
   }
   async close() { await this.client?.close(); }
 
@@ -43,19 +56,39 @@ export class Store {
   private save(what: string, p: Promise<unknown> | undefined) { p?.catch((e) => console.error(`save ${what} failed:`, e.message)); }
 
   async profile(id: string, nick: string, kit?: Kit): Promise<Profile> {
+    const doc = await this.c?.profiles.findOne({ _id: id });
     let p = this.profiles.get(id);
-    if (!p) {
-      const doc = await this.c?.profiles.findOne({ _id: id });
-      p = this.profiles.get(id) ?? { id, nick: doc?.nick ?? nick, kit: doc?.kit ?? kit ?? DEFAULT_KIT, stats: { ...EMPTY_STATS, ...doc?.stats } };
-      this.profiles.set(id, p);
-    }
+    if (!p) this.profiles.set(id, (p = { id, nick, kit: kit ?? DEFAULT_KIT, stats: { ...EMPTY_STATS } }));
+    if (doc) Object.assign(p, { nick: doc.nick ?? p.nick, kit: doc.kit ?? p.kit, stats: { ...EMPTY_STATS, ...doc.stats } });
+    else this.saveProfile(p);
     return p;
   }
-  saveProfile(p: Profile) {
-    const { id, ...rest } = p;
-    this.save('profile', this.c?.profiles.replaceOne({ _id: id }, rest, { upsert: true }));
+  saveProfile({ id, nick, kit }: Profile) { this.save('profile', this.c?.profiles.updateOne({ _id: id }, { $set: { nick, kit } }, { upsert: true })); }
+  /** Adds to a player's counters, whichever server they are on. */
+  add(id: string, by: Partial<Record<'games' | 'goals' | 'worldies' | 'roomWins', number>>) {
+    const p = this.profiles.get(id);
+    if (p) for (const [k, n] of Object.entries(by)) p.stats[k as 'games'] += n!;
+    this.save('stats', this.c?.profiles.updateOne({ _id: id }, { $inc: Object.fromEntries(Object.entries(by).map(([k, n]) => [`stats.${k}`, n!])) }, { upsert: true }));
   }
-  bump(p: Profile, change: (s: Stats) => void) { change(p.stats); this.saveProfile(p); }
+  /** Applies a change to a player's stats, writing only what changed. */
+  bump(p: Profile, change: (s: Stats) => void) {
+    const was = { ...p.stats };
+    change(p.stats);
+    const inc: Record<string, number> = {}, set: Record<string, unknown> = {};
+    for (const k of Object.keys(p.stats) as (keyof Stats)[]) {
+      if (p.stats[k] === was[k]) continue;
+      if (k === 'games' || k === 'goals' || k === 'worldies' || k === 'roomWins') inc[`stats.${k}`] = p.stats[k] - was[k];
+      else set[`stats.${k}`] = p.stats[k];
+    }
+    const ops = { ...(Object.keys(inc).length && { $inc: inc }), ...(Object.keys(set).length && { $set: set }) };
+    if (Object.keys(ops).length) this.save('stats', this.c?.profiles.updateOne({ _id: p.id }, ops as object, { upsert: true }));
+  }
+
+  async run(id: string): Promise<SoloState | undefined> { return this.c ? (await this.c.runs.findOne({ _id: id }))?.state : this.runs.get(id); }
+  async saveRun(id: string, state: SoloState) {
+    if (this.c) await this.c.runs.replaceOne({ _id: id }, { state, expires: new Date(Date.now() + 2 * 86_400_000) }, { upsert: true });
+    else this.runs.set(id, structuredClone(state));
+  }
 
   picksFor(prompt: string): Picks { return this.picks.get(prompt) ?? noPicks(); }
   /** Only a player's first answer to a prompt counts, so replays can't skew the numbers. */

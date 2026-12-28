@@ -1,7 +1,6 @@
-import { randomUUID } from 'node:crypto';
 import type { Deck, Goal, HistoryItem, Miss, Profile, SoloMode, SoloReply, SoloView, Verdict } from '../shared/types.ts';
 import { REBOUND } from '../shared/scoring.ts';
-import { match, rate, reveal, type GamePrompt } from './catalog.ts';
+import { match, prompts, rate, reveal, type GamePrompt } from './catalog.ts';
 import { dailyPrompts, deal, today } from './select.ts';
 import type { Store } from './store.ts';
 
@@ -10,9 +9,13 @@ const GRACE = 1200;
 export const PROMPT_MS = 25_000;
 export const BLITZ_MS = 60_000;
 
+export interface SoloState {
+  mode: SoloMode; deck: Deck; day: number; score: number; index: number; combo: number; over: boolean; practice: boolean; lives: number | null; history: HistoryItem[];
+  prompt: string | null; endsAt: number; misses: number; settled: boolean; used: number[]; queue: string[]; seen: string[];
+}
+
 /** One solo run. The server owns the clock, the answers and the score. */
 export class Solo {
-  id = randomUUID();
   score = 0; index = -1; combo = 0; over = false; practice = false;
   lives: number | null = null;
   history: HistoryItem[] = [];
@@ -22,12 +25,22 @@ export class Solo {
   private settled = true;
   private used = new Set<number>();
   private queue: GamePrompt[] = [];
-  readonly day = today();
+  day = today();
 
   constructor(readonly mode: SoloMode, readonly deck: Deck, private p: Profile, private store: Store, private seen: Set<string>) {
     if (mode === 'daily') this.queue = dailyPrompts(this.day, deck);
     if (mode === 'endless') this.lives = 3;
     if (mode === 'blitz') this.queue = deal(deck, 1, { seen, filter: (x) => x.blitz });
+  }
+
+  /** Runs are saved between messages, so a player can carry on after reconnecting to another server. */
+  dump(): SoloState {
+    const { mode, deck, day, score, index, combo, over, practice, lives, history, endsAt, misses, settled } = this;
+    return { mode, deck, day, score, index, combo, over, practice, lives, history, endsAt, misses, settled, prompt: this.prompt?.id ?? null, used: [...this.used], queue: this.queue.map((p) => p.id), seen: [...this.seen].slice(-300) };
+  }
+  static load({ prompt, used, queue, seen, mode, deck, ...rest }: SoloState, p: Profile, store: Store): Solo {
+    const s: Solo = Object.create(Solo.prototype);
+    return Object.assign(s, rest, { mode, deck, p, store, prompt: prompts.get(prompt ?? '') ?? null, used: new Set(used), queue: queue.flatMap((id) => prompts.get(id) ?? []), seen: new Set(seen) });
   }
 
   view(): SoloView {

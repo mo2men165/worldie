@@ -28,6 +28,7 @@ Every answer has an estimated pick rate per prompt, from hand rankings for the b
 | Path | What |
 | --- | --- |
 | `server/` | Express and Socket.IO. Owns all rules, rooms and scores |
+| `api/server.ts` | Vercel entry point |
 | `client/src/pitch/` | The canvas match engine and synthesised sound |
 | `client/src/ui/` | React screens |
 | `data/game.json` | Built prompts and answers |
@@ -37,4 +38,8 @@ Player data comes from [Wikidata](https://www.wikidata.org) (CC0), so a few fact
 
 ## Deploy
 
-`render.yaml` describes one Render web service. Set `MONGODB_URI` to a MongoDB connection string. Run a single instance: live rooms are held in memory.
+Runs on Vercel: static files from the CDN, and the game server as one function (`api/server.ts`) holding the WebSockets. Every push to `main` deploys. It needs a `MONGODB_URI`, which connecting a MongoDB Atlas resource to the project sets for you.
+
+Players in a room may be connected to different servers, so rooms live in MongoDB. Each change is saved only if nobody else got there first, and a change stream tells the other servers. See `server/hub.ts`. Vercel closes connections after a few minutes; the client swaps its own for a new one before then, at a quiet moment.
+
+`npm start` runs the same thing as an ordinary Node server.

@@ -1,7 +1,7 @@
 import { AnimatePresence, MotionConfig } from 'motion/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Deck, Profile, RoomView, SoloMode } from '../../shared/types.ts';
-import { call, hello, socket } from './net.ts';
+import { call, hello, here, socket } from './net.ts';
 import { Pitch } from './pitch/engine.ts';
 import { isMuted, setMuted, unlock } from './pitch/sound.ts';
 import { Toast } from './ui/bits.tsx';
@@ -37,26 +37,30 @@ export function App() {
   }, []);
 
   const goHome = useCallback(() => {
-    code.current = ''; history.replaceState(null, '', '/');
+    code.current = here.room = ''; history.replaceState(null, '', '/');
     setScreen({ at: 'home' });
     void call<{ profile: Profile }>('me').then((r) => r.profile && setMe(r.profile));
   }, []);
   const enter = useCallback(async (c?: string) => {
     const r = await call<{ room: RoomView }>(c ? 'room:join' : 'room:create', { code: c });
-    if (r.error) { say(r.error); code.current = ''; history.replaceState(null, '', '/'); setScreen((s) => (s.at === 'room' ? { at: 'home' } : s)); return; }
-    code.current = r.room.code; history.replaceState(null, '', `/?room=${r.room.code}`);
+    if (r.error) { say(r.error); code.current = here.room = ''; history.replaceState(null, '', '/'); setScreen((s) => (s.at === 'room' ? { at: 'home' } : s)); return; }
+    code.current = here.room = r.room.code; history.replaceState(null, '', `/?room=${r.room.code}`);
     setScreen({ at: 'room', room: r.room });
   }, [say]);
 
   useEffect(() => {
+    let lost = 0;
     const up = async () => {
+      clearTimeout(lost);
+      setOnline(true);
       const r = await hello();
       if (r.error) return say(r.error);
-      setOnline(true); setMe(r.profile); setDay(r.day);
+      setMe(r.profile); setDay(r.day);
       // Also covers coming back after a dropped connection mid-game.
       if (code.current) void enter(code.current);
     };
-    const down = () => setOnline(false);
+    // Routine reconnects take a moment, so only speak up when it's a real problem.
+    const down = () => { clearTimeout(lost); lost = window.setTimeout(() => setOnline(false), 1500); };
     socket.on('connect', up); socket.on('disconnect', down);
     if (socket.connected) void up();
     return () => { socket.off('connect', up); socket.off('disconnect', down); };
