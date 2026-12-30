@@ -86,7 +86,7 @@ export function Solo({ mode, deck, day, pitch, onExit, onBoard, say }: { mode: S
     <>
       <header className="hud">
         <button className="round" onClick={onExit} aria-label="Leave match">✕</button>
-        <div className="hud-mid">{view && (view.total ? <Dots view={view} /> : view.lives !== null ? <span className="lives" aria-label={`${view.lives} lives`}>{[0, 1, 2].map((i) => <motion.i key={i} animate={i < view.lives! ? { scale: 1, opacity: 1 } : { scale: [1.7, 0.7], opacity: 0.3 }}>♥</motion.i>)}</span> : <span className="combo">{view.combo > 1 ? `×${(1 + Math.min(view.combo - 1, 8) * 0.25).toFixed(2).replace(/0$/, '')}` : 'Blitz'}</span>)}</div>
+        <div className="hud-mid">{view && (view.total ? <Dots view={view} /> : view.lives !== null ? <span className="lives" aria-label={`${view.lives} lives`}>{[0, 1, 2].map((i) => <motion.i key={i} animate={i < view.lives! ? { scale: 1, opacity: 1 } : { scale: [1.7, 0.7], opacity: 0.3 }}>♥</motion.i>)}</span> : <span className="combo">{view.combo > 1 ? `${view.combo} in a row` : 'Blitz'}</span>)}</div>
         <div className="score"><small>Score</small><b><Count to={view?.score ?? 0} /></b></div>
       </header>
 

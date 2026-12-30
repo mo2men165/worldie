@@ -117,7 +117,9 @@ export function AnswerBox({ q, tag, onShoot, onSkip, note, shakeKey, wrong = tru
     void shake.start({ x: [0, -10, 9, -6, 4, 0], transition: { duration: 0.35 } });
   }, [shakeKey]);
   return (
-    <motion.form className="answer" key={q} onSubmit={(e) => { e.preventDefault(); if (v.trim() && !disabled) { setAsked(v); onShoot(fix || v); } }} animate={shake}>
+    <motion.form className="answer" key={q} onSubmit={(e) => { e.preventDefault(); if (v.trim() && !disabled) { setAsked(v); onShoot(fix || v); } }} animate={shake}
+      // Tapping a button mustn't take focus from the box, or a phone's keyboard drops after every try.
+      onMouseDown={(e) => { if ((e.target as HTMLElement).closest('button')) e.preventDefault(); }}>
       {tag && <div className="tag">{tag}</div>}
       <h2>{q}</h2>
       <div className="row">

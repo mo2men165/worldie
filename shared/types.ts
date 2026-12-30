@@ -23,8 +23,8 @@ export interface HistoryItem { q: string; answer: string | null; tier: Tier; poi
 export interface SoloReply { verdict: Verdict; view: SoloView; reveal?: Reveal; best?: boolean }
 
 export interface LeaderRow { id: string; nick: string; kit: Kit; score: number; tiers: Tier[] }
-export interface Stats { games: number; goals: number; worldies: number; bestDaily: number; bestEndless: number; bestBlitz: number; roomWins: number; streak: number; lastDay: number }
-export const EMPTY_STATS: Stats = { games: 0, goals: 0, worldies: 0, bestDaily: 0, bestEndless: 0, bestBlitz: 0, roomWins: 0, streak: 0, lastDay: 0 };
+export interface Stats { games: number; goals: number; worldies: number; bestDaily: number; bestEndless: number; bestBlitz: number; /** Blitz since every answer has had one fixed value. `bestBlitz` holds older scores, which streaks could triple. */ bestRush: number; roomWins: number; streak: number; lastDay: number }
+export const EMPTY_STATS: Stats = { games: 0, goals: 0, worldies: 0, bestDaily: 0, bestEndless: 0, bestBlitz: 0, bestRush: 0, roomWins: 0, streak: 0, lastDay: 0 };
 export interface Profile { id: string; nick: string; kit: Kit; stats: Stats }
 
 export interface RoomSettings { mode: RoomMode; deck: Deck; rounds: number; seconds: number; lives: number }
@@ -36,6 +36,8 @@ export interface RoomView {
   code: string; host: string; phase: 'lobby' | 'answer' | 'reveal' | 'passing' | 'blast' | 'over'; settings: RoomSettings;
   players: RoomPlayer[]; round: number; prompt: Prompt | null; msLeft: number; reveal?: Reveal;
   holder?: string; heat?: 0 | 1 | 2; used?: string[]; blasted?: string; winner?: string;
+  /** The two players who gave the same answer most often. */
+  twins?: { ids: string[]; n: number };
 }
 export type RoomEvent =
   | { type: 'verdict'; id: string; verdict: Verdict }

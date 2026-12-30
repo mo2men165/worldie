@@ -29,7 +29,7 @@ export function Home({ me, day, pitch, go, room }: { me: Profile; day: number; p
         <div className="modes">
           <Mode name="Daily" n={`#${day}`} text={played[deck] ? 'Played. Go again for practice.' : '7 prompts, same for everyone'} color="#e4572e" onClick={() => go('daily', deck)} />
           <Mode name="Endless" n={me.stats.bestEndless ? `Best ${me.stats.bestEndless}` : '♥♥♥'} text="Run out of time 3× and it’s over" color="#1f9e89" onClick={() => go('endless', deck)} />
-          <Mode name="Blitz" n={me.stats.bestBlitz ? `Best ${me.stats.bestBlitz}` : '60s'} text="One prompt, every answer you know" color="#2f7fd1" onClick={() => go('blitz', deck)} />
+          <Mode name="Blitz" n={me.stats.bestRush ? `Best ${me.stats.bestRush}` : '60s'} text="One prompt, every answer you know" color="#2f7fd1" onClick={() => go('blitz', deck)} />
         </div>
         <div className="row wrap foot"><Button kind="ghost" onClick={() => go('board', deck)}>Today’s table</Button><Button kind="ghost" onClick={() => go('help', deck)}>How it works</Button></div>
       </Sheet>
@@ -86,7 +86,7 @@ export function Help({ pitch, onBack }: { pitch: Pitch | null; onBack: () => voi
       <p>You get a prompt, like “Name a player who has played for Arsenal”. Any correct answer scores, and answers fewer fans would think of score more. Tap a finish to see it.</p>
       <div className="finishes">{(['Tap-in', 'Tidy finish', 'Volley', 'Rocket', 'Worldie'] as const).map((n, i) => <button key={n} style={{ background: TIER_COLOR[i + 1] }} onClick={() => show((i + 1) as 1)}><b>{n}</b><small>{['The answer everyone gives', 'Still pretty common', 'Good shout', 'Proper ball knowledge', 'Nobody else had that'][i]}</small></button>)}</div>
       <p><b>It’s about the prompt, not the player.</b> Ronaldo is a tap-in for Real Madrid. As a Serie A top scorer, he’s a very good goal.</p>
-      <p><b>Keep trying.</b> A wrong answer costs you nothing but time. Surnames are fine, and if you misspell a right answer we’ll ask if that’s who you meant.</p>
+      <p><b>Keep trying.</b> A wrong answer costs you nothing but time. Surnames are fine, and accents don’t matter, and if you misspell a right answer we’ll ask if that’s who you meant.</p>
       <p><b>Values are fixed.</b> An answer is always worth the same for that prompt, whoever says it and however often.</p>
       <Button onClick={onBack}>Back</Button>
     </Sheet>

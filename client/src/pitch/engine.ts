@@ -17,7 +17,7 @@ const RAINBOW = ['#ff5d5d', '#ff9f43', '#ffe066', '#5ee6a8', '#58b7ff', '#b98cff
 type V2 = { x: number; y: number };
 interface Particle { x: number; y: number; vx: number; vy: number; g: number; life: number; max: number; c: string; s: number; spin?: number; drag?: number }
 export type MissKind = 'save' | 'over' | 'post' | 'none';
-export interface ShotOpts { kit?: Kit; quick?: boolean; miss?: MissKind }
+export interface ShotOpts { kit?: Kit; /** Players sharing the goal: they run up alongside and celebrate together. */ mates?: Kit[]; quick?: boolean; miss?: MissKind }
 
 const clamp = (v: number, a = 0, b = 1) => Math.max(a, Math.min(b, v));
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -36,7 +36,7 @@ export class Pitch {
   private buf = document.createElement('canvas').getContext('2d')!;
   private back: HTMLCanvasElement; private fore: HTMLCanvasElement; private rows: HTMLCanvasElement[][] = [];
   private raf = 0; private last = 0; private clock = 0;
-  private kit = DEFAULT_KIT; private shotKit: Kit | null = null;
+  private kit = DEFAULT_KIT; private shotKit: Kit | null = null; private mates: Kit[] = [];
   private shot: Shot | null = null;
   private cam = { x: CX, y: 110, z: 1, tx: CX, ty: 110, tz: 1, shake: 0 };
   private slow = 1; private slowTo = 1; private freeze = 0; private flash = 0; private bars = 0; private barsTo = 0; private dim = 0;
@@ -74,7 +74,7 @@ export class Pitch {
   shoot(tier: Tier, o: ShotOpts = {}, onGoal?: () => void): Promise<void> {
     this.shot?.done();
     this.reset();
-    this.shotKit = o.kit ?? null;
+    this.shotKit = o.kit ?? null; this.mates = (o.mates ?? []).slice(0, 4);
     const quick = !!o.quick, side = pick([-1, 1] as const);
     const miss = tier ? 'none' : (o.miss ?? pick<MissKind>(['save', 'over', 'post']));
     const run = quick ? 0.12 : [0.5, 0.6, 0.6, 0.62, 0.72, 1.15][tier];
@@ -93,8 +93,11 @@ export class Pitch {
     });
   }
 
+  /** Cuts a replay short, so it can't run on into whatever comes next. */
+  stop() { if (this.shot) { this.shot.done(); this.reset(); } }
+
   private reset() {
-    this.trail = []; this.slow = this.slowTo = 1; this.barsTo = 0; this.freeze = 0; this.dim = 0; this.shotKit = null;
+    this.trail = []; this.slow = this.slowTo = 1; this.barsTo = 0; this.freeze = 0; this.dim = 0; this.shotKit = null; this.mates = [];
     this.ball = { x: SPOT.x + 9, y: SPOT.y, r: 5, spin: 0, show: true, h: 0 };
     this.striker = { x: SPOT.x - 10, y: SPOT.y + 6, pose: POSES.stand, flip: false };
     this.keeper = { x: CX, y: GOAL.line + 2, pose: POSES.ready };
@@ -363,6 +366,12 @@ export class Pitch {
     const st = this.striker, ballFirst = !this.shot?.kicked || this.shot.landed;
     if (!inNet && this.ball.show) shadow(this.ball.x, lerp(SPOT.y, GOAL.line, clamp((5 - this.ball.r) / 2)) + 4, Math.max(2, this.ball.r * (1 - this.ball.h / 160)));
     if (!inNet && !ballFirst) this.drawBall(g);
+    this.mates.forEach((kit, i) => {
+      const s = this.shot, side = i % 2 ? -1 : 1, x = st.x + side * 34 * (1 + (i >> 1)), y = st.y + 1;
+      const pose = !s || s.t < s.kickAt ? (s && s.t < s.kickAt * 0.7 ? mix(POSES.runA, POSES.runB, 0.5 + 0.5 * Math.sin(t * 24 + 2)) : POSES.breathe)
+        : s.landed ? mix(POSES.joyA, POSES.joyB, 0.5 + 0.5 * Math.sin(t * (9 + s.tier) + 1.6 * (i + 1))) : POSES.breathe;
+      shadow(x, y + 1, 11); drawFigure(g, x, y, pose, { kit, scale: 1.5, flip: side > 0 });
+    });
     shadow(st.x, st.y + 1, 12 - Math.min(6, Math.max(0, st.pose.lift) / 7));
     drawFigure(g, st.x, st.y, st.pose, { kit: this.shotKit ?? this.kit, scale: 1.5, flip: st.flip });
     if (!inNet && ballFirst) this.drawBall(g);

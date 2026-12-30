@@ -142,6 +142,7 @@ io.on('connection', (socket: Socket) => {
   on('room:start', async () => { const error = await act((r) => r.start(me!.id)); return error ? { error } : {}; });
   on('room:lobby', () => act((r) => r.toLobby(me!.id)));
   on('room:answer', (d) => act((r) => r.answer(me!.id, d.text === null ? null : text(d.text, 60))));
+  on('room:watched', (d) => act((r) => r.watched(me!.id, Number(d.round))));
   on('room:typing', (d) => { if (code) hub.typing(code, me!.id, text(d.text, 40)); });
   on('room:emote', (d) => { if (code && EMOTES.includes(d.emote)) hub.signal(code, { type: 'emote', id: me!.id, emote: d.emote }); });
 

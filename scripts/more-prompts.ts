@@ -262,4 +262,5 @@ export function morePrompts(k: Kit) {
     k.add({ id: d.id, q: d.q, deck: d.big && d.stars >= 4 || d.stars >= 9 ? 'classic' : 'deep', pool: 'p', group: d.group, a: [...d.w].sort((x, y) => y[1] - x[1]).map(([q, v]) => [k.player(q), Number((v / total).toPrecision(3))]), ...(d.known >= 25 ? { hot: 1 } : {}), ...(d.known >= 15 ? { blitz: 1 } : {}) });
   }
   console.log('dropped as near-duplicates', same);
+  return { W, NW, nSquads, clubs, nations, pick, plays, sum, the, a, ROLES, people, AFRICA, AFR2, went: Object.fromEntries(cups.map(([id, label, list]) => { const y = +/\d{4}/.exec(label)![0]; return [id, { label, set: new Set(list.filter((q) => meta[q] && (!meta[q].b || y - meta[q].b! <= (meta[q].gk ? 46 : 40)))) }]; })) };
 }

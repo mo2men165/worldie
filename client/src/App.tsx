@@ -30,10 +30,21 @@ export function App() {
     if (import.meta.env.DEV) (window as any).pitch = p;
     const wake = () => unlock();
     addEventListener('pointerdown', wake); addEventListener('keydown', wake);
-    // Phone keyboards cover the page instead of resizing it, so follow the visible area.
-    const vv = window.visualViewport, fit = () => document.documentElement.style.setProperty('--vh', `${vv?.height ?? innerHeight}px`);
-    fit(); vv?.addEventListener('resize', fit);
-    return () => { p.destroy(); removeEventListener('pointerdown', wake); removeEventListener('keydown', wake); vv?.removeEventListener('resize', fit); };
+    // Phone keyboards cover the page instead of resizing it, and Safari also slides the page up behind them. Follow the part you can see.
+    const vv = window.visualViewport, root = document.documentElement, tallest = new Map<number, number>();
+    const fit = () => {
+      if (vv && vv.scale > 1.01) return; // pinch-zoomed, not a keyboard
+      const h = vv?.height ?? innerHeight, full = Math.max(h, tallest.get(innerWidth) ?? 0);
+      tallest.set(innerWidth, full);
+      const typing = document.activeElement?.tagName === 'INPUT' && matchMedia('(pointer: coarse)').matches && h < full * 0.8;
+      root.classList.toggle('typing', typing);
+      root.style.setProperty('--vh', `${h}px`);
+      root.style.setProperty('--vt', `${typing ? Math.max(0, vv!.offsetTop) : 0}px`);
+    };
+    // Safari can leave the page shifted after the keyboard goes.
+    const settle = () => window.setTimeout(() => { if (document.activeElement?.tagName !== 'INPUT') scrollTo(0, 0); fit(); }, 120);
+    fit(); vv?.addEventListener('resize', fit); vv?.addEventListener('scroll', fit); addEventListener('focusin', fit); addEventListener('focusout', settle);
+    return () => { p.destroy(); removeEventListener('pointerdown', wake); removeEventListener('keydown', wake); vv?.removeEventListener('resize', fit); vv?.removeEventListener('scroll', fit); removeEventListener('focusin', fit); removeEventListener('focusout', settle); };
   }, []);
 
   const goHome = useCallback(() => {

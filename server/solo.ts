@@ -78,8 +78,9 @@ export class Solo {
     if (m.kind === 'spelling') return this.miss({ ok: false, reason: 'spelling', heard: m.name, final: false });
 
     const r = rate(pr, m.id);
-    let points = r.points;
-    if (blitz) { this.used.add(m.id); this.combo++; points = Math.round(points * (1 + Math.min(this.combo - 1, 8) * 0.25)); }
+    // The same answer to the same prompt is always worth the same, in every mode. Streaks are for show.
+    const { points } = r;
+    if (blitz) { this.used.add(m.id); this.combo++; }
     else this.combo = r.tier >= 3 ? this.combo + 1 : 0;
     const goal: Goal = { ok: true, answer: m.name, tier: r.tier, points, pct: r.pct };
     this.score += points;
@@ -104,7 +105,7 @@ export class Solo {
     let best = false;
     if (this.over) this.store.bump(this.p, (s) => {
       s.games++;
-      const key = this.mode === 'daily' ? 'bestDaily' : this.mode === 'endless' ? 'bestEndless' : 'bestBlitz';
+      const key = this.mode === 'daily' ? 'bestDaily' : this.mode === 'endless' ? 'bestEndless' : 'bestRush';
       if (!this.practice && this.score > s[key]) { s[key] = this.score; best = true; }
       if (this.mode === 'daily' && !this.practice && s.lastDay !== this.day) { s.streak = s.lastDay === this.day - 1 ? s.streak + 1 : 1; s.lastDay = this.day; }
     });

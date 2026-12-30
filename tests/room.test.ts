@@ -40,6 +40,44 @@ test('answers stay secret until the reveal, and matching answers score in full',
   assert.equal(v.phase, 'reveal');
   assert.ok(v.players.every((p) => p.result?.ok && p.result.points === 10));
 });
+test('the next prompt waits until everyone has watched the replays', (t) => {
+  const g = setup(t);
+  g.r.start('a');
+  const p = game.prompts.find((x: any) => x.id === g.r.view().prompt!.id);
+  g.r.answer('a', answer(p.id, p.a.length - 1)); g.r.answer('b', answer(p.id, p.a.length - 2));
+  g.wait(701);
+  g.wait(20_000);
+  assert.equal(g.r.view().phase, 'reveal', 'two slow goals are not cut off');
+  g.r.watched('a', 1);
+  g.wait(100);
+  assert.equal(g.r.view().phase, 'reveal');
+  g.r.watched('b', 1);
+  g.wait(1);
+  assert.equal(g.r.view().round, 2);
+  g.r.watched('a', 1);
+  assert.equal(g.r.view().phase, 'answer', 'a late message changes nothing');
+});
+test('a player who drops out or never reports does not hold up the next prompt', (t) => {
+  const g = setup(t);
+  g.r.start('a'); g.r.answer('a', null); g.r.answer('b', null); g.wait(701);
+  g.r.watched('a', 1); g.r.leave('b', 'b1', false); g.wait(1);
+  assert.equal(g.r.view().round, 2);
+  g.r.join(who('b'), 'b2'); g.r.answer('a', null); g.r.answer('b', null); g.wait(701);
+  g.r.watched('a', 2); g.wait(25_000);
+  assert.equal(g.r.view().round, 3);
+});
+test('players who keep giving the same answer are called out at full time', (t) => {
+  const g = setup(t);
+  g.r.configure('a', { rounds: 3 });
+  g.r.start('a');
+  for (let i = 1; i <= 3; i++) {
+    const id = g.r.view().prompt!.id;
+    g.r.answer('a', answer(id, 0)); g.r.answer('b', answer(id, i === 3 ? 1 : 0));
+    g.wait(701); g.r.watched('a', i); g.r.watched('b', i); g.wait(1);
+  }
+  assert.equal(g.r.view().phase, 'over');
+  assert.deepEqual(g.r.view().twins, { ids: ['a', 'b'], n: 2 });
+});
 test('a dropped player keeps their seat, captaincy and clock if they come back', (t) => {
   const g = setup(t);
   g.r.start('a');
@@ -101,6 +139,14 @@ test('a solo run survives moving to another server', () => {
   const moved = Solo.load(JSON.parse(JSON.stringify(s.dump())), who('y'), store);
   assert.equal(moved.view().prompt!.id, q);
   assert.equal((moved.answer(answer(q, 0)) as any).verdict.points, 10);
+});
+test('a streak in Blitz does not change what an answer is worth', () => {
+  const s = new Solo('blitz', 'classic', who('q'), store, new Set());
+  const id = s.next().prompt!.id, fifth = answer(id, 5);
+  const fresh = Object.assign(Solo.load(s.dump(), who('q2'), store));
+  const first = (fresh.answer(fifth) as any).verdict.points;
+  for (let i = 0; i < 5; i++) s.answer(answer(id, i));
+  assert.equal((s.answer(fifth) as any).verdict.points, first);
 });
 test('wrong answers cost only time', (t) => {
   const s = new Solo('endless', 'classic', who('z'), store, new Set());

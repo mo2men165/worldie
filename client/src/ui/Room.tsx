@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { EMOTES, TIER_NAMES, type RoomEvent, type RoomPlayer, type RoomView, type Verdict } from '../../../shared/types.ts';
-import { call, socket } from '../net.ts';
+import { call, insist, socket } from '../net.ts';
 import type { Pitch } from '../pitch/engine.ts';
 import { sfx } from '../pitch/sound.ts';
 import { AnswerBox, Avatar, Button, Clock, Count, pctText, RevealList, Slam, TIER_COLOR } from './bits.tsx';
@@ -106,44 +106,70 @@ function Lobby({ room, me, host, pitch, say, emotes }: { room: RoomView; me: str
   );
 }
 
-/** Everyone's shot, worst to best, in their own kit. */
+/** Long enough to read who said what before the next prompt. */
+const READ_MS = 3800;
+
+/** Everyone's shot, worst to best, in their own kit. Players who said the same thing score it together. */
 function Reveals({ room, me, pitch, say, bad }: { room: RoomView; me: string; pitch: Pitch | null; say: (t: string) => void; bad: string }) {
   const [frozen] = useState(room);
-  const order = useMemo(() => [...frozen.players].filter((p) => p.result).sort((a, b) => pts(a) - pts(b)), [frozen]);
+  const order = useMemo(() => {
+    const shots = new Map<string, RoomPlayer[]>();
+    for (const p of frozen.players) if (p.result) { const k = p.result.ok ? p.result.answer : `-${p.id}`; shots.set(k, [...(shots.get(k) ?? []), p]); }
+    return [...shots.values()].sort((a, b) => pts(a[0]) - pts(b[0]));
+  }, [frozen]);
   const [i, setI] = useState(0);
   const [hit, setHit] = useState(false);
+  const [snap, setSnap] = useState(false);
+  const [ready, setReady] = useState(false);
   useEffect(() => {
     let live = true;
+    // The room moves on once everybody has seen everything, however long their goals took to play.
+    const seen = () => { if (live) { setReady(true); void insist('room:watched', { round: frozen.round }, () => live); } };
+    // Nothing plays in a tab nobody is looking at, so don't keep the others waiting for it.
+    const away = () => { if (document.hidden) seen(); };
     const run = async () => {
       for (let k = 0; k < order.length && live; k++) {
-        const p = order[k], v = p.result!, t0 = performance.now();
+        const [p, ...mates] = order[k], v = p.result!;
         setI(k); setHit(false);
-        if (v.ok) await pitch?.shoot(v.tier, { kit: p.kit, quick: v.tier < 5 && order.length > 3 }, () => live && setHit(true));
+        if (mates.length) { setSnap(true); sfx.snap(); await wait(1900); if (!live) return; setSnap(false); }
+        const t0 = performance.now();
+        if (v.ok) await pitch?.shoot(v.tier, { kit: p.kit, mates: mates.map((x) => x.kit), quick: v.tier < 5 && order.length > 3 }, () => live && setHit(true));
         else { setHit(true); await wait(900); }
         if (live) { setHit(true); await wait(Math.max(350, 2300 - (performance.now() - t0))); }
       }
-      if (live) setI(order.length);
+      if (!live) return;
+      setI(order.length); await wait(READ_MS); seen();
     };
-    void run();
-    return () => { live = false; };
+    void run(); away();
+    document.addEventListener('visibilitychange', away);
+    return () => { live = false; document.removeEventListener('visibilitychange', away); pitch?.stop(); };
   }, []);
-  const p = order[i], v = p?.result, done = i >= order.length;
-  const table = [...frozen.players].map((x) => { const k = order.indexOf(x), counted = k < i || (k === i && hit); return { ...x, shown: x.score - (counted ? 0 : pts(x)), counted }; }).sort((a, b) => b.shown - a.shown);
+  const group = order[i], v = group?.[0].result, done = i >= order.length;
+  const table = [...frozen.players].map((x) => { const k = order.findIndex((g) => g.includes(x)), counted = k < i || (k === i && hit); return { ...x, shown: x.score - (counted ? 0 : pts(x)), counted }; }).sort((a, b) => b.shown - a.shown);
   const mine = frozen.players.find((x) => x.id === me)?.result;
   return (
     <>
-      <AnimatePresence>{p && v && hit && <motion.div key={p.id} className="slam-wrap" exit={{ opacity: 0 }}><Slam text={v.ok ? TIER_NAMES[v.tier].toUpperCase() : 'NO GOAL'} tier={v.ok ? v.tier : 0} size={v.ok && v.tier === 5 ? 'big' : 'mid'} /></motion.div>}</AnimatePresence>
+      <AnimatePresence>
+        {snap && group && <motion.div key={`snap${i}`} className="slam-wrap snap" exit={{ opacity: 0, scale: 1.2 }}>
+          <Slam text="SNAP!" tier={4} />
+          <div className="pals">{group.slice(0, 6).map((p, k) => { const dir = k % 2 ? 1 : -1; return <motion.div key={p.id} initial={{ x: dir * 260, rotate: dir * 20 }} animate={{ x: [dir * 260, dir * -10, 0], rotate: [dir * 20, dir * -12, 0] }} transition={{ duration: 0.55, times: [0, 0.7, 1], delay: 0.25 }}><Avatar kit={p.kit} size={92} pose="joyA" /></motion.div>; })}</div>
+          <motion.p className="chain" initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ delay: 0.75, type: 'spring', stiffness: 500, damping: 16 }}>{names(group)} said the same thing</motion.p>
+        </motion.div>}
+        {group && v && hit && <motion.div key={group[0].id} className="slam-wrap" exit={{ opacity: 0 }}><Slam text={v.ok ? TIER_NAMES[v.tier].toUpperCase() : 'NO GOAL'} tier={v.ok ? v.tier : 0} size={v.ok && v.tier === 5 ? 'big' : 'mid'} /></motion.div>}
+      </AnimatePresence>
       <Sheet pitch={pitch}>
         <p className="quiet">{frozen.prompt?.q}</p>
-        {p && v && <motion.div className="caption" key={p.id} initial={{ x: 60, opacity: 0 }} animate={{ x: 0, opacity: 1 }}><Avatar kit={p.kit} size={46} /><div><small>{p.nick}</small><h3>{v.ok ? v.answer : missText(v)}</h3>{v.ok && <p>{pctText(v.pct)} say that</p>}</div>{v.ok && hit && <motion.b className="plus" style={{ color: TIER_COLOR[v.tier] }} initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ type: 'spring', stiffness: 500, damping: 14 }}>+{v.points}</motion.b>}</motion.div>}
-        <ol className="table">{table.map((x) => <motion.li layout key={x.id} transition={{ type: 'spring', stiffness: 420, damping: 34 }} className={x.id === me ? 'me' : ''}><i style={{ background: x.counted ? TIER_COLOR[x.result?.ok ? x.result.tier : 0] : 'transparent' }} /><span>{x.nick}</span><b><Count to={x.shown} /></b></motion.li>)}</ol>
+        {group && v && <motion.div className="caption" key={group[0].id} initial={{ x: 60, opacity: 0 }} animate={{ x: 0, opacity: 1 }}><div className="faces">{group.slice(0, 3).map((p) => <Avatar key={p.id} kit={p.kit} size={46} />)}</div><div><small>{names(group)}</small><h3>{v.ok ? v.answer : missText(v)}</h3>{v.ok && <p>{pctText(v.pct)} say that</p>}</div>{v.ok && hit && <motion.b className="plus" style={{ color: TIER_COLOR[v.tier] }} initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ type: 'spring', stiffness: 500, damping: 14 }}>+{v.points}{group.length > 1 && <small>each</small>}</motion.b>}</motion.div>}
+        <ol className="table">{table.map((x) => <motion.li layout key={x.id} transition={{ type: 'spring', stiffness: 420, damping: 34 }} className={x.id === me ? 'me' : ''}><i style={{ background: x.counted ? TIER_COLOR[x.result?.ok ? x.result.tier : 0] : 'transparent' }} /><span>{x.nick}{done && x.result?.ok && <em className="said">{x.result.answer}</em>}</span><b><Count to={x.shown} /></b></motion.li>)}</ol>
         {done && frozen.reveal && <RevealList reveal={frozen.reveal} />}
         {done && mine && !mine.ok && <Claim prompt={frozen.prompt?.id} text={bad} say={say} />}
+        {ready && frozen.players.length > 1 && <p className="wait">Waiting for the others…</p>}
       </Sheet>
     </>
   );
 }
 const pts = (p: RoomPlayer) => (p.result?.ok ? p.result.points : 0);
+const names = (g: RoomPlayer[]) => (g.length < 3 ? g.map((p) => p.nick).join(' and ') : `${g.slice(0, -1).map((p) => p.nick).join(', ')} and ${g.at(-1)!.nick}`);
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function HotBall({ room, me, pitch, typing, pass, shake, emotes, suggest, answer }: { suggest?: string; answer: (t: string) => Promise<void>; room: RoomView; me: string; pitch: Pitch | null; typing: string; pass: { id: string; v: Verdict; n: number } | null; shake: number; emotes: { n: number; id: string; e: string }[] }) {
@@ -156,7 +182,7 @@ function HotBall({ room, me, pitch, typing, pass, shake, emotes, suggest, answer
   useEffect(() => { setMineTyped(''); if (pass?.v.ok) { sfx.kick(0.8); sfx.score(pass.v.tier * 2); } else if (pass) sfx.save(); }, [pass?.n]);
   useEffect(() => { if (blast) return; const gap = [900, 480, 210][room.heat ?? 0]; const t = setInterval(() => sfx.tick((room.heat ?? 0) > 1), gap); return () => clearInterval(t); }, [room.heat, blast]);
   const n = room.players.length;
-  const at = (id?: string) => { const i = Math.max(0, room.players.findIndex((p) => p.id === id)), a = (i / n) * Math.PI * 2 - Math.PI / 2; return { x: size.w / 2 + Math.cos(a) * (size.w / 2 - 54), y: size.h / 2 + Math.sin(a) * (size.h / 2 - 54) }; };
+  const at = (id?: string) => { const i = Math.max(0, room.players.findIndex((p) => p.id === id)), a = (i / n) * Math.PI * 2 - Math.PI / 2; if (size.h < 170) return { x: (size.w * (i + 0.5)) / n, y: size.h / 2 }; return { x: size.w / 2 + Math.cos(a) * (size.w / 2 - 54), y: size.h / 2 + Math.sin(a) * (size.h / 2 - 54) }; };
   const ball = at(room.holder), speech = mine ? mineTyped : typing;
   return (
     <motion.div className="hotball" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
@@ -184,12 +210,14 @@ const Bomb = () => <svg viewBox="0 0 16 18" width="44" height="50" shapeRenderin
 function Over({ room, me, host, pitch, leave }: { room: RoomView; me: string; host: boolean; pitch: Pitch | null; leave: () => void }) {
   const hot = room.settings.mode === 'hotball';
   const rank = [...room.players].sort((a, b) => (hot ? b.lives - a.lives : 0) || b.score - a.score);
+  const twins = room.twins && room.twins.ids.map((id) => room.players.find((p) => p.id === id)).filter((p) => !!p);
   const podium = [rank[1], rank[0], rank[2]].filter(Boolean);
   return (
     <Sheet pitch={pitch} tall>
       <div className="final"><small>{hot ? 'Last one standing' : 'Full time'}</small><h2>{rank[0]?.id === me ? 'You win!' : `${rank[0]?.nick} wins`}</h2></div>
       <div className="podium">{podium.map((p) => { const place = rank.indexOf(p); return <motion.div key={p.id} className={`p${place}`} initial={{ y: 120, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ type: 'spring', stiffness: 260, damping: 20, delay: 0.9 - place * 0.35 }}><Avatar kit={p.kit} size={place ? 66 : 86} pose="stand" bounce={!place} /><b>{p.nick}</b><span>{place + 1}</span></motion.div>; })}</div>
       <ol className="table">{rank.map((p) => <li key={p.id} className={p.id === me ? 'me' : ''}><span>{p.nick}</span><em>{p.tiers.slice(-10).map((t, i) => <i key={i} style={{ background: TIER_COLOR[t] }} />)}</em><b>{p.score}</b></li>)}</ol>
+      {twins?.length === 2 && <p className="twins"><Avatar kit={twins[0].kit} size={40} /><Avatar kit={twins[1].kit} size={40} /><span><b>Great minds:</b> {names(twins)} gave the same answer {room.twins!.n === 1 ? 'once' : room.twins!.n === 2 ? 'twice' : `${room.twins!.n} times`}</span></p>}
       <div className="row wrap">{host ? <><Button onClick={() => void call('room:start')}>Rematch</Button><Button kind="soft" onClick={() => void call('room:lobby')}>Change game</Button></> : <p className="wait">The captain can start a rematch</p>}<Button kind="ghost" onClick={leave}>Leave</Button></div>
     </Sheet>
   );

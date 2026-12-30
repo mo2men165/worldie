@@ -6,7 +6,7 @@ import { pointsOf, rarity, tierOf } from '../shared/scoring.ts';
 
 /** [name, aliases, fame] */
 type RawEntity = [string, string[], number];
-interface RawPrompt { id: string; q: string; deck: Deck; pool: 'p' | 'c' | 'n'; a: [number, number][]; hot?: 1; blitz?: 1; wave?: 2; group: string }
+interface RawPrompt { id: string; q: string; deck: Deck; pool: 'p' | 'c' | 'n'; a: [number, number][]; hot?: 1; blitz?: 1; wave?: 2 | 3; group: string }
 interface Entity { name: string; fame: number; full: string[]; short: string[]; words: string[][]; sounds: string[] }
 export interface GamePrompt extends Omit<RawPrompt, 'a'> { answers: Map<number, number>; top: number; spread: number }
 
@@ -89,7 +89,8 @@ export function match(prompt: GamePrompt, input: string): Match {
   // A better-known player's full name is theirs alone: "Frank Lampard" is not Frank Lampard Sr.
   const known = everyone[prompt.pool].get(text), exact = known !== undefined && pool[known].full.includes(text);
   if (id < 0) id = best((e) => e.short.includes(text) && !(exact && text.includes(' ') && pool[known].fame > e.fame));
-  const found = (kind: 'hit' | 'spelling'): Match => ({ kind: missesAccent(input, pool[id].name) ? 'spelling' : kind, id, name: pool[id].name });
+  // Leaving out accents is fine: "cech" is Čech. Only a real misspelling gets asked about.
+  const found = (kind: 'hit' | 'spelling'): Match => ({ kind, id, name: pool[id].name });
   if (id >= 0) return found('hit');
 
   const heard = sound(text), words = person ? text.split(' ') : clubWords(text);

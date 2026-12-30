@@ -9,7 +9,7 @@ export const RETURN_MS = 8_000;
 /** A player whose client has gone quiet for this long has dropped, even if no server saw it happen. */
 const SILENT_MS = 45_000;
 type Who = Pick<Profile, 'id' | 'nick' | 'kit'>;
-interface Seat extends RoomPlayer { conn: string; seenAt: number; leftAt: number; gone: boolean }
+interface Seat extends RoomPlayer { conn: string; seenAt: number; leftAt: number; gone: boolean; /** Has watched the whole replay of this round. */ watched?: boolean }
 /** An event for the whole room, or for one player when `to` is set. */
 export interface Note { to?: string; e: RoomEvent }
 type Step = 'end' | 'next' | 'blast' | 'relight';
@@ -17,6 +17,8 @@ export interface RoomState {
   seats: Seat[]; host: string; phase: RoomView['phase']; settings: RoomSettings; round: number;
   prompt: string | null; queue: string[]; seen: string[]; endsAt: number; timer: { at: number; step: Step } | null; heatAt: number[];
   holder: string; heat: 0 | 1 | 2; used: [number, string][]; blasted: string; winner: string;
+  /** How often each pair gave the same answer, keyed "id|id". */
+  twins?: Record<string, number>;
 }
 const fresh = (): RoomState => ({
   seats: [], host: '', phase: 'lobby', settings: { mode: 'shootout', deck: 'classic', rounds: 7, seconds: 25, lives: 3 }, round: 0,
@@ -51,10 +53,11 @@ export class Room {
     return {
       code: this.code, host: s.host, phase: s.phase, settings: s.settings, round: s.round,
       // While others are still thinking, only say that someone has locked in, never what they said.
-      players: s.seats.map(({ conn, seenAt, leftAt, gone, result, ...x }) => ({ ...x, result: showResults ? result : undefined })),
+      players: s.seats.map(({ conn, seenAt, leftAt, gone, watched, result, ...x }) => ({ ...x, result: showResults ? result : undefined })),
       prompt: pr && { id: pr.id, q: pr.q }, msLeft: s.phase === 'passing' ? 0 : Math.max(0, s.endsAt - Date.now()),
       reveal: s.phase === 'reveal' && pr ? reveal(pr) : undefined,
       holder: s.holder || undefined, heat: s.heat, used: s.used.map(([, n]) => n).slice(-12), blasted: s.blasted || undefined, winner: s.winner || undefined,
+      twins: s.phase === 'over' ? Object.entries(s.twins ?? {}).sort((a, b) => b[1] - a[1]).slice(0, 1).map(([k, n]) => ({ ids: k.split('|'), n }))[0] : undefined,
     };
   }
 
@@ -117,6 +120,7 @@ export class Room {
     s.online = false; s.leftAt = Date.now();
     // A refresh or a tunnel shouldn't cost anyone their seat or the captaincy, so a drop gets RETURN_MS first.
     if (forGood) this.vacate(s);
+    this.maybeNext();
     this.push();
   }
   private vacate(s: Seat) {
@@ -147,7 +151,7 @@ export class Room {
     if (s.settings.mode === 'hotball' && this.online < 2) return 'Hot Ball needs at least 2 players';
     s.seats = s.seats.filter((x) => !x.gone);
     for (const x of s.seats) Object.assign(x, { score: 0, lives: s.settings.lives, tiers: [], result: undefined, locked: false });
-    s.round = 0; s.winner = ''; s.blasted = ''; s.holder = '';
+    s.round = 0; s.twins = {}; s.winner = ''; s.blasted = ''; s.holder = '';
     if (s.settings.mode === 'shootout') {
       s.queue = this.deal(s.settings.rounds);
       this.ask();
@@ -174,7 +178,7 @@ export class Room {
   private ask() {
     this.show(this.s.queue.shift()!);
     this.s.phase = 'answer';
-    for (const s of this.seats) Object.assign(s, { result: undefined, locked: false });
+    for (const s of this.seats) Object.assign(s, { result: undefined, locked: false, watched: false });
     this.s.endsAt = Date.now() + this.s.settings.seconds * 1000;
     this.in(this.s.settings.seconds * 1000 + 800, 'end');
     this.push();
@@ -208,11 +212,29 @@ export class Room {
       s.tiers.push(s.result.ok ? s.result.tier : 0);
     }
     this.s.phase = 'reveal';
-    // Each shot is replayed in turn, so bigger rooms get a longer reveal.
-    const ms = 3500 + this.seats.length * 2600;
+    // Players who said the same thing share one replay, and it goes down in the room's history.
+    const shots = new Map<string, Seat[]>();
+    for (const s of this.seats) { const k = s.result!.ok ? s.result!.answer : `-${s.id}`; shots.set(k, [...(shots.get(k) ?? []), s]); }
+    const twins = (this.s.twins ??= {});
+    for (const g of shots.values()) for (let i = 0; i < g.length; i++) for (let j = i + 1; j < g.length; j++) { const k = [g[i].id, g[j].id].sort().join('|'); twins[k] = (twins[k] ?? 0) + 1; }
+    // The next prompt waits until everyone has watched the replays (`watched`). This limit is only for a player whose screen never says so.
+    const ms = 10_000 + [...shots.values()].reduce((t, g) => t + (g.length > 1 ? 2500 : 0) + (g[0].result!.ok && g[0].result!.tier === 5 ? 12_000 : 5000), 0);
     this.s.endsAt = Date.now() + ms;
     this.in(ms, 'next');
     this.push();
+  }
+
+  /** A player's screen has finished the replays of a round. */
+  watched(id: string, round: number) {
+    const s = this.seat(id);
+    if (!s || this.phase !== 'reveal' || round !== this.s.round || s.watched) return;
+    s.watched = true; s.seenAt = Date.now();
+    this.maybeNext();
+    this.push();
+  }
+  private maybeNext() {
+    const here = this.seats.filter((s) => s.online && !s.gone);
+    if (this.phase === 'reveal' && here.length && here.every((s) => s.watched)) this.in(0, 'next');
   }
 
   // ------------------------------------------------------------ Hot Ball

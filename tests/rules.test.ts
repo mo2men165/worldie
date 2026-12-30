@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { match, prompts, rate, reveal } from '../server/catalog.ts';
-import { dailyPrompts, deal, SECOND_WAVE } from '../server/select.ts';
+import { dailyPrompts, deal, SECOND_WAVE, THIRD_WAVE } from '../server/select.ts';
 
 const P = (id: string) => prompts.get(id)!;
 const hit = (id: string, text: string) => { const m = match(P(id), text); return m.kind === 'hit' ? m.name : m.kind === 'spelling' ? `?${m.name}` : `${m.kind}:${(m as any).name ?? ''}`; };
@@ -9,7 +10,7 @@ const score = (id: string, text: string) => { const m = match(P(id), text); asse
 
 test('people type names in many ways', () => {
   assert.equal(hit('club:ars', 'henry'), 'Thierry Henry');
-  assert.equal(hit('club:ars', 'Ozil'), '?Mesut Özil');
+  assert.equal(hit('club:ars', 'Ozil'), 'Mesut Özil');
   assert.equal(hit('club:ars', 'aubamayang'), '?Pierre-Emerick Aubameyang');
   assert.equal(hit('club:liv', 'van dijk'), 'Virgil van Dijk');
   assert.equal(hit('club:mci', 'KDB'), 'Kevin De Bruyne');
@@ -35,12 +36,13 @@ test('rarity belongs to the prompt, not the player', () => {
   assert.ok(score('set:capo', 'cristiano ronaldo').points > score('set:capo', 'immobile').points);
 });
 test('sloppy spelling gets a "did you mean"', () => {
-  for (const s of ['cech', 'chech', 'check', 'peter cech', 'pete chech', 'P Cech', 'petr czech']) assert.equal(hit('club:che', s), '?Petr Čech', s);
-  for (const s of ['Čech', 'petr čech', 'PETR ČECH']) assert.equal(hit('club:che', s), 'Petr Čech', s);
+  for (const s of ['chech', 'check', 'peter cech', 'pete chech', 'P Cech', 'petr czech']) assert.equal(hit('club:che', s), '?Petr Čech', s);
+  for (const s of ['cech', 'Cech', 'petr cech', 'Čech', 'petr čech', 'PETR ČECH']) assert.equal(hit('club:che', s), 'Petr Čech', s);
   for (const s of ['shaban', 'rami shaban', 'ramy shaaban', 'Rami Shabaan']) assert.equal(hit('gk:ars', s), '?Rami Shaaban', s);
-  for (const s of ['malmo', 'Malmo FF', 'malmoe', 'mallmo']) assert.equal(hit('career:Q46896', s), '?Malmö FF', s);
-  assert.equal(hit('career:Q46896', 'malmö'), 'Malmö FF');
-  for (const [s, n] of [['cesc fabregas', 'Cesc Fàbregas'], ['fabrigas', 'Cesc Fàbregas'], ['alex sanchez', 'Alexis Sánchez'], ['sanches', 'Alexis Sánchez'], ['bergkampf', 'Dennis Bergkamp'], ['oezil', 'Mesut Özil'], ['pier emerick aubameyang', 'Pierre-Emerick Aubameyang'], ['lungberg', 'Freddie Ljungberg'], ['t henry', 'Thierry Henry'], ['viera', 'Patrick Vieira'], ['szczesny', 'Wojciech Szczęsny']]) assert.equal(hit('club:ars', s), `?${n}`, s);
+  for (const s of ['malmoe', 'mallmo']) assert.equal(hit('career:Q46896', s), '?Malmö FF', s);
+  for (const s of ['malmö', 'malmo', 'Malmo FF']) assert.equal(hit('career:Q46896', s), 'Malmö FF', s);
+  for (const [s, n] of [['cesc fabregas', 'Cesc Fàbregas'], ['szczesny', 'Wojciech Szczęsny'], ['ozil', 'Mesut Özil']]) assert.equal(hit('club:ars', s), n, 'accents are never asked about');
+  for (const [s, n] of [['fabrigas', 'Cesc Fàbregas'], ['alex sanchez', 'Alexis Sánchez'], ['sanches', 'Alexis Sánchez'], ['bergkampf', 'Dennis Bergkamp'], ['oezil', 'Mesut Özil'], ['pier emerick aubameyang', 'Pierre-Emerick Aubameyang'], ['lungberg', 'Freddie Ljungberg'], ['t henry', 'Thierry Henry'], ['viera', 'Patrick Vieira']]) assert.equal(hit('club:ars', s), `?${n}`, s);
 });
 test('every prompt is playable', () => {
   for (const p of prompts.values()) {
@@ -60,13 +62,14 @@ test('the daily is the same for everyone and changes each day', () => {
   assert.equal(new Set(dailyPrompts(20815, 'deep').map((p) => p.id)).size, 7);
   for (const d of ['classic', 'deep'] as const) {
     assert.ok(dailyPrompts(SECOND_WAVE - 1, d).every((p) => p.wave !== 2), 'new prompts must not change a Daily that has been played');
+    assert.ok(Array.from({ length: THIRD_WAVE - 20815 }, (_, i) => dailyPrompts(20815 + i, d)).flat().every((p) => p.wave !== 3));
     assert.ok(Array.from({ length: 10 }, (_, i) => dailyPrompts(SECOND_WAVE + i, d)).flat().some((p) => p.wave === 2));
   }
 });
 test('no question is asked twice, and the kinds are mixed', () => {
   const all = [...prompts.values()];
   assert.equal(new Set(all.map((p) => p.q)).size, all.length);
-  assert.ok(all.length >= 3516, `${all.length} prompts`);
+  assert.ok(all.length >= 3694, `${all.length} prompts`);
   for (const deck of ['classic', 'deep'] as const) assert.ok(new Set(deal(deck, 40).map((p) => p.group)).size >= 12);
 });
 test('dealing avoids repeats and back-to-back kinds', () => {
@@ -74,4 +77,15 @@ test('dealing avoids repeats and back-to-back kinds', () => {
   const got = deal('classic', 60, { seen });
   assert.equal(new Set(got).size, 60);
   got.slice(1).forEach((p, i) => assert.notEqual(p.group, got[i].group));
+});
+
+test('an answer is worth the same for ever', () => {
+  // One line per answer of every prompt, wave by wave. If this fails, a data or scoring change has moved values players have
+  // already seen: undo it. New prompts belong in a new wave, with a new line here.
+  const locked: Record<number, string> = { 1: 'fb279275fcee903b', 2: 'a24a126e60c6c2e4', 3: 'acb27d425bc26daa' };
+  for (const [wave, want] of Object.entries(locked)) {
+    const h = createHash('sha256');
+    for (const p of prompts.values()) if ((p.wave ?? 1) === Number(wave)) for (const id of p.answers.keys()) { const r = rate(p, id); h.update(`${p.id}|${id}|${r.points}|${r.tier}\n`); }
+    assert.equal(h.digest('hex').slice(0, 16), want, `wave ${wave}`);
+  }
 });

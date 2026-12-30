@@ -4,6 +4,7 @@ import { norm } from '../shared/names.ts';
 import { CLUBS, NATIONS, TOURNAMENTS } from './sources.ts';
 import { MORE_CLUB_ALIASES } from './more-estimates.ts';
 import { morePrompts } from './more-prompts.ts';
+import { thirdPrompts } from './third-prompts.ts';
 import { CLUB_ALIASES, CLUB_RANKS, CLUB_SETS, NATION_ALIASES, NATION_RANKS, NATION_SETS, NICKNAMES, PLAYER_SETS } from './estimates.ts';
 
 type Spell = { p: string; from?: number; to?: number; apps?: number };
@@ -98,7 +99,7 @@ const things = (pool: 'c' | 'n', aliases: Record<string, string>) => {
 };
 const club = things('c', { ...CLUB_ALIASES, ...MORE_CLUB_ALIASES }), nation = things('n', NATION_ALIASES);
 
-interface Out { id: string; q: string; deck: 'classic' | 'deep'; pool: 'p' | 'c' | 'n'; a: [number, number][]; group: string; hot?: 1; blitz?: 1; wave?: 2 }
+interface Out { id: string; q: string; deck: 'classic' | 'deep'; pool: 'p' | 'c' | 'n'; a: [number, number][]; group: string; hot?: 1; blitz?: 1; wave?: 2 | 3 }
 const out: Out[] = [];
 function emit(id: string, q: string, deck: 'classic' | 'deep' | 'auto', group: string, w: Weights, min = 6) {
   const known = [...w.keys()].filter((p) => meta[p].l >= 45).length;
@@ -202,13 +203,17 @@ if (existsSync('data/raw-more.json')) {
   const more = JSON.parse(readFileSync('data/raw-more.json', 'utf8'));
   for (const [q, m] of Object.entries(more.meta as Record<string, Meta>)) if (m.n) meta[q] ??= m;
   const ids = new Set(out.map((o) => o.id)), oldQuestions = new Set(out.map((o) => o.q));
-  morePrompts({
+  let wave: 2 | 3 = 2;
+  const kit = {
     raw, more, meta, NOW, clubW, nationW, squad, autoClub, autoNation, top, cross, fame, player, club, nation, oldQuestions, has: (id) => ids.has(id),
     clubName: (n) => { const base = clean(n); return FIX[base] ?? base; },
-    add: (p) => { if (ids.has(p.id) || oldQuestions.has(p.q)) return; ids.add(p.id); oldQuestions.add(p.q); out.push({ ...p, wave: 2 }); },
-  });
+    add: (p) => { if (ids.has(p.id) || oldQuestions.has(p.q)) return; ids.add(p.id); oldQuestions.add(p.q); out.push({ ...p, wave }); },
+  } satisfies Parameters<typeof morePrompts>[0];
+  const found = morePrompts(kit);
+  wave = 3;
+  thirdPrompts(kit, found);
 }
-console.log('first wave', first, 'second wave', out.length - first);
+console.log('waves', first, out.filter((o) => o.wave === 2).length, out.filter((o) => o.wave === 3).length);
 
 // Everyone else famous, so a wrong name can still be recognised as a real player.
 for (const q of Object.keys(meta)) if (meta[q].l >= 25) player(q);

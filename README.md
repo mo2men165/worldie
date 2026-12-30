@@ -23,7 +23,7 @@ Open http://localhost:5173. Without `MONGODB_URI` everything is kept in memory a
 
 Every answer has a fixed value per prompt, set by how likely fans are to say it: hand rankings for the big prompts, career data (appearances, era, fame) for the rest. Nothing players do changes it. See `shared/scoring.ts`.
 
-There are about 3,600 prompts of 30 kinds: clubs, positions, birthplaces, managers, teammates, seasons, tournaments, careers and more. `scripts/more-prompts.ts` builds the second wave; new waves are appended and held back from past Dailies (`SECOND_WAVE` in `server/select.ts`).
+There are about 3,700 prompts of 35 kinds: clubs, positions, birthplaces, managers, teammates, seasons, tournaments, careers and more. `scripts/more-prompts.ts` and `scripts/third-prompts.ts` build the later waves; a new wave is only ever appended, and held back from past Dailies (`THIRD_WAVE` in `server/select.ts`).
 
 Wrong answers cost only time, and a misspelt right answer gets a "Did you mean…?": see `match` in `server/catalog.ts`.
 
